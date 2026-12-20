@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tranh dây – Tính đường dây từ ảnh</title>
+<meta name="description" content="Tải ảnh lên, tính đường quấn dây trên tấm ván tròn, xem mô phỏng và quấn theo từng bước.">
+<style>
+  :root{
+    --bg:#f4f5f7; --panel:#ffffff; --ink:#1d2330; --muted:#626a77; --line:#dfe3e8;
+    --accent:#c92a2a; --accent-ink:#ffffff; --accent-soft:#fdeeee; --warn:#8a5300; --warn-soft:#fff4dd;
+  }
+  body.dark{
+    --bg:#16181d; --panel:#1f2229; --ink:#e7e9ee; --muted:#9aa1ad; --line:#333842;
+    --accent:#ff7b72; --accent-ink:#1d0f0e; --accent-soft:#3a2224; --warn:#ffc46b; --warn-soft:#3a2f1c;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{margin:0;height:100%}
+  body{font:14px/1.45 "Segoe UI",system-ui,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+  button,select,input,label.btn{font:inherit;color:var(--ink)}
+  button,label.btn{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+  button:hover:not(:disabled),label.btn:hover{border-color:var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+  button.go{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.go:hover:not(:disabled){filter:brightness(1.08)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+
+  #app{display:grid;grid-template-columns:330px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%}
+  header{grid-column:1/3;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0 auto 0 0}
+  header h1 span{color:var(--accent)}
+  header h1 small{font-size:13px;font-weight:400;color:var(--muted);margin-left:6px}
+
+  aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:0 14px 14px}
+  section{padding:14px 0;border-bottom:1px solid var(--line)}
+  section:last-child{border-bottom:0}
+  section h2{font-size:14px;margin:0 0 10px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .f{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .f>span{color:var(--muted);font-size:13px}
+  .f input[type=number]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+  .f select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+  .f input.bad{border-color:var(--accent)}
+  .f input[type=color]{width:100%;height:33px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
+  .r{display:grid;grid-template-columns:92px minmax(0,1fr) 44px;gap:8px;align-items:center;margin-top:8px}
+  .r output{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+  .row{display:flex;gap:6px;flex-wrap:wrap}
+  .row>*{flex:1 1 auto}
+  .note{margin:10px 0 0;font-size:13px;color:var(--muted)}
+  .note.warn,.banner{color:var(--warn);background:var(--warn-soft);border-radius:6px;padding:7px 10px}
+  .chk{display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer}
+  .chk input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0 0 10px}
+  dt{color:var(--muted)} dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+  progress{width:100%;height:8px;accent-color:var(--accent);margin-top:10px;display:block}
+
+  main{display:flex;flex-direction:column;min-width:0;min-height:0;padding:12px;gap:10px}
+  .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .banner{flex:1 1 240px;font-size:13px}
+  .stage{flex:1;min-height:0;display:grid;place-items:center;position:relative;container-type:size}
+  .stage canvas{width:min(100cqw,100cqh);height:min(100cqw,100cqh);display:block}
+  .stage #cvFar{width:180px;height:180px}
+  #cvImg{touch-action:none;cursor:grab}
+  #cvImg.drag{cursor:grabbing}
+  #empty{position:absolute;inset:0;margin:auto;width:min(340px,90%);height:max-content;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+  #empty p{margin:0 0 14px}
+  .stage.over{outline:3px dashed var(--accent);outline-offset:-6px;border-radius:10px}
+  .player{display:flex;gap:8px;align-items:center}
+  .player input{flex:1}
+  .player output{min-width:104px;text-align:right;font-variant-numeric:tabular-nums}
+
+  #wind{position:fixed;inset:0;background:var(--bg);z-index:10;display:grid;grid-template-rows:auto minmax(0,1fr);}
+  #wind .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+  #wind .top strong{margin-right:auto}
+  .wbody{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);min-height:0}
+  .wbody .stage{margin:12px}
+  .wside{display:flex;flex-direction:column;gap:12px;justify-content:center;padding:16px;background:var(--panel);border-left:1px solid var(--line);overflow:auto}
+  .from{color:var(--muted);font-size:18px;text-align:center}
+  .from b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .big{font-size:clamp(84px,17vw,168px);line-height:1;font-weight:700;text-align:center;color:var(--accent);font-variant-numeric:tabular-nums}
+  .after{display:flex;justify-content:center;gap:14px;color:var(--muted);font-size:20px;font-variant-numeric:tabular-nums}
+  .wbtn{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+  .wbtn button{padding:18px 8px;font-size:18px}
+  .inl{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .inl input[type=number]{width:74px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+
+  #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:8px;z-index:20;max-width:90vw}
+  #print{display:none}
+
+  @media (max-width:820px){
+    html,body{height:auto}
+    #app{display:flex;flex-direction:column;height:auto}
+    header{order:0} main{order:1} aside{order:2}
+    main{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:8px}
+    main .stage{flex:none;height:min(100vw,46vh)}
+    aside{border-right:0;overflow:visible}
+    .wbody{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
+    .wside{border-left:0;border-top:1px solid var(--line);gap:8px;padding:10px 12px}
+    .big{font-size:88px}
+    .wbody .stage{margin:8px}
+  }
+  @media print{
+    @page{size:A4;margin:12mm}
+    html,body{height:auto;background:#fff;color:#000}
+    #app,#wind,#toast{display:none!important}
+    #print{display:block;font-size:10pt}
+    #print h1{font-size:16pt;margin:0 0 4mm}
+    #print .head{display:grid;grid-template-columns:1fr 1fr;gap:6mm;break-after:page}
+    #print .head img{width:100%}
+    #print .head table td{padding:1mm 4mm 1mm 0;vertical-align:top}
+    #print .cols{column-count:2;column-gap:8mm}
+    #print .ln{display:grid;grid-template-columns:4mm 11mm repeat(10,1fr);break-inside:avoid;border-bottom:.2mm solid #bbb;padding:.7mm 0;font-size:8.5pt;font-variant-numeric:tabular-nums;text-align:right;align-items:center}
+    #print .ln i{width:3mm;height:3mm;border:.25mm solid #000}
+    #print .ln b{color:#555;font-weight:400}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Tranh <span>dây</span> <small id="ver"></small></h1>
+    <label class="btn">Mở tranh<input type="file" id="openFile" accept=".json,application/json"></label>
+    <button id="btnSave" disabled>Lưu tranh</button>
+    <button id="btnTheme">Nền tối</button>
+  </header>
+
+  <aside>
+    <section>
+      <div class="row"><button id="btnPreset">Chân dung nét</button><button id="btnPresetHi">Nét cao</button></div>
+      <p class="note" style="margin-bottom:14px">Bộ số đặt sẵn cho ảnh mặt người. Chân dung nét: 300 đinh, chỉ 0,15 mm, 6.000 đường. Nét cao: 400 đinh, chỉ 0,12 mm, 9.000 đường, rõ mắt môi hơn nhưng quấn lâu gấp rưỡi.</p>
+      <h2>1. Tấm ván và đinh</h2>
+      <div class="grid2">
+        <label class="f"><span>Đường kính ván (mm)</span><input type="number" data-k="board" min="100" max="3000" step="10"></label>
+        <label class="f"><span>Đinh cách mép (mm)</span><input type="number" data-k="margin" min="2" max="300" step="1"></label>
+        <label class="f"><span>Số đinh</span><input type="number" data-k="pins" min="40" max="500" step="1"></label>
+        <label class="f"><span>Cỡ đinh (mm)</span><input type="number" data-k="pinD" min="0.3" max="10" step="0.1"></label>
+      </div>
+      <p class="note" id="gapNote"></p>
+    </section>
+
+    <section>
+      <h2>2. Ảnh</h2>
+      <div class="row"><label class="btn">Tải ảnh lên<input type="file" id="imgFile" accept="image/*"></label></div>
+      <div id="imgTools" hidden>
+        <div class="row" style="margin-top:10px"><button id="btnFace" class="go" aria-pressed="false">Canh mặt</button></div>
+        <p class="note" id="faceNote" style="margin-bottom:12px"></p>
+        <div class="r"><span>Phóng to</span><input type="range" id="zoom" min="0" max="100" step="0.5" aria-label="Phóng to"><output id="zoomO"></output></div>
+        <div class="r"><span>Xoay</span><input type="range" id="rot" min="-180" max="180" step="1" aria-label="Xoay"><output id="rotO"></output></div>
+        <div class="r"><span>Độ sáng</span><input type="range" data-k="bright" min="-50" max="50" aria-label="Độ sáng"><output></output></div>
+        <div class="r"><span>Tương phản</span><input type="range" data-k="contrast" min="-50" max="100" aria-label="Tương phản"><output></output></div>
+        <div class="r"><span>Rõ nét mặt</span><input type="range" data-k="local" min="0" max="100" aria-label="Rõ nét mặt"><output></output></div>
+        <div class="r"><span>Rõ chi tiết</span><input type="range" data-k="detail" min="0" max="100" aria-label="Rõ chi tiết"><output></output></div>
+        <label class="f" style="margin-top:10px"><span>Nền quanh mặt</span><select data-k="bg"><option value="0">Giữ nguyên như ảnh</option><option value="2">Đậm, quấn kín dây (mặt nổi nhất)</option><option value="1">Nhạt, ít dây</option></select></label>
+        <div id="bgTools">
+          <div class="r"><span>Lấn vào mặt</span><input type="range" data-k="fade" min="10" max="100" aria-label="Nền lấn vào mặt"><output></output></div>
+          <div class="r" id="rDark"><span>Độ đậm nền</span><input type="range" data-k="bgDark" min="30" max="100" aria-label="Độ đậm nền"><output></output></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button id="btnBrush" aria-pressed="false">Tô vùng quan trọng</button></div>
+        <div id="brushTools" hidden>
+          <div class="r"><span>Cỡ cọ</span><input type="range" id="brush" min="2" max="30" value="9" aria-label="Cỡ cọ"><output id="brushO">9%</output></div>
+          <div class="row" style="margin-top:8px"><button id="btnErase" aria-pressed="false">Tẩy</button><button id="btnClear">Xoá hết vùng tô</button></div>
+          <p class="note">Quét lên mắt, mũi, miệng để máy ưu tiên dây cho chỗ đó. Bấm lại Tô vùng quan trọng để quay về kéo ảnh.</p>
+        </div>
+        <div class="row" style="margin-top:10px"><button id="btnFit">Đưa về giữa</button><button id="btnReset">Bỏ chỉnh sáng</button></div>
+        <p class="note">Muốn chỉnh tay thì kéo ảnh, lăn chuột hoặc chụm 2 ngón để phóng to.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Dây</h2>
+      <div class="grid2">
+        <label class="f"><span>Màu ván</span><input type="color" data-k="boardColor"></label>
+        <label class="f"><span>Màu dây</span><input type="color" data-k="threadColor"></label>
+        <label class="f"><span>Độ dày dây (mm)</span><input type="number" data-k="thread" min="0.05" max="2" step="0.05"></label>
+        <label class="f"><span>Số đường tối đa</span><input type="number" data-k="max" min="100" max="10000" step="100"></label>
+      </div>
+      <div class="r"><span>Dây nền da</span><input type="range" data-k="base" min="0" max="60" aria-label="Lớp dây nền cho da"><output></output></div>
+      <div class="r"><span>Bớt bết dây</span><input type="range" data-k="keep" min="0" max="100" aria-label="Bớt bết dây"><output></output></div>
+      <p class="note">Dây nền da là lớp dây mỏng phủ đều lên vùng sáng. Thấp quá thì mất mắt mũi, cao quá thì tranh xám.</p>
+      <p class="note warn" id="colorNote" hidden>Màu dây và màu ván quá gần nhau, tranh sẽ khó nhìn thấy.</p>
+      <div class="row" style="margin-top:12px"><button class="go" id="btnCalc" disabled>Tính đường dây</button></div>
+      <progress id="prog" max="1" value="0" hidden></progress>
+      <p class="note" id="calcNote">Tải ảnh lên trước rồi bấm tính.</p>
+    </section>
+
+    <section id="secOut" hidden>
+      <h2>4. Quấn và xuất file</h2>
+      <dl>
+        <dt>Số đường dây</dt><dd id="oN"></dd>
+        <dt>Dây cần mua</dt><dd id="oLen"></dd>
+        <dt>Quấn tay khoảng</dt><dd id="oTime"></dd>
+      </dl>
+      <div class="row"><button class="go" id="btnWind">Bắt đầu quấn</button></div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnPrint">In / PDF</button>
+        <button id="btnTxt">Danh sách số</button>
+      </div>
+      <div class="grid2" style="margin-top:12px;align-items:end">
+        <label class="f"><span>Lỗ khoan (mm)</span><input type="number" data-k="holeD" min="0.3" max="10" step="0.1"></label>
+        <button id="btnDxf">DXF khoan lỗ</button>
+      </div>
+      <p class="note">Đinh số 1 nằm trên cùng, đếm theo chiều kim đồng hồ. File DXF tính bằng mm, gồm đường tròn mép ván, lỗ đinh và số đinh, mỗi loại một lớp.</p>
+    </section>
+  </aside>
+
+  <main>
+    <div class="bar">
+      <button id="tabImg" class="on">Căn ảnh</button>
+      <button id="tabSim" disabled>Mô phỏng</button>
+      <button id="btnFar" aria-pressed="false" hidden>Nhìn từ xa</button>
+      <div class="banner" id="pickHint" role="status" hidden></div>
+      <div class="banner" id="stale" hidden>Cài đặt đã đổi sau lần tính trước. Bấm Tính đường dây để cập nhật.</div>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="cvImg" width="1000" height="1000" aria-label="Căn ảnh vào hình tròn"></canvas>
+      <canvas id="cvSim" width="1200" height="1200" aria-label="Mô phỏng tranh dây" hidden></canvas>
+      <canvas id="cvFar" width="360" height="360" aria-label="Mô phỏng nhìn từ xa" hidden></canvas>
+      <div id="empty">
+        <p>Kéo một tấm ảnh vào đây, hoặc chọn ảnh từ máy. Hợp nhất là ảnh nét, chụp gần một khuôn mặt, thấy rõ mắt và miệng.</p>
+        <div class="row"><label class="btn">Tải ảnh lên<input type="file" id="imgFile2" accept="image/*"></label></div>
+        <p style="margin:14px 0 0;color:var(--muted);font-size:13px">Ảnh chỉ xử lý trên máy của bạn, không gửi đi đâu.</p>
+      </div>
+    </div>
+    <div class="player" id="player" hidden>
+      <button id="btnPlay" style="min-width:84px">Chạy</button>
+      <select id="speed" aria-label="Tốc độ" style="padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--panel)">
+        <option value="6">Chậm</option><option value="120" selected>Vừa</option><option value="600">Nhanh</option>
+      </select>
+      <input type="range" id="seek" min="0" step="1" aria-label="Đường dây thứ">
+      <output id="seekO"></output>
+    </div>
+  </main>
+</div>
+
+<div id="wind" role="dialog" aria-modal="true" aria-label="Quấn dây từng bước" hidden>
+  <div class="top">
+    <strong id="wPos"></strong>
+    <button id="wVoice">Đọc số: tắt</button>
+    <button id="wClose">Đóng</button>
+  </div>
+  <div class="wbody">
+    <div class="stage"><canvas id="cvWind" width="900" height="900" aria-label="Đường dây đang quấn"></canvas></div>
+    <div class="wside">
+      <div class="from" id="wFrom"></div>
+      <div class="big" id="wTo" aria-live="polite"></div>
+      <div class="after" id="wAfter"></div>
+      <div class="wbtn"><button id="wPrev">Lùi</button><button id="wNext" class="go">Tiếp theo</button></div>
+      <div class="inl"><button id="wAuto">Tự chạy</button><span>mỗi</span><input type="number" id="wSec" min="1" max="60" step="0.5" aria-label="Số giây mỗi bước"><span>giây</span></div>
+      <div class="inl"><span>Tới bước</span><input type="number" id="wGoto" min="1" aria-label="Tới bước số"><button id="wGo">Đi tới</button></div>
+      <progress id="wProg" max="1" value="0" style="margin:0"></progress>
+      <div class="from" style="font-size:14px" id="wLeft"></div>
+    </div>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+<div id="print"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PAD = 1.1;               // khung vẽ rộng hơn ván 10% để có chỗ cho số đinh
+const KEY = 'tranh-day-v1';
+const VER = 6, VER_CFG = 5; // VER_CFG: bản gần nhất có đổi bộ số.                // số bản: tăng mỗi lần đổi cách tính, trình duyệt sẽ bỏ các số cũ đã nhớ
+// Bộ số hợp với chân dung, đã thử trên ảnh người thật. Nút Đặt sẵn đưa các số này về như đây
+const PRESET = { pins:300, thread:.15, max:6000, boardColor:'#f5f2ea', threadColor:'#151515', bright:0, contrast:0, detail:40, local:50, base:20, bg:0, fade:60, bgDark:80, keep:50 };
+const PRESET_HI = { ...PRESET, pins:400, thread:.12, max:9000 };
+const DEF = { board:600, margin:10, pinD:1.4, holeD:1.3, sec:5, ...PRESET };
+const CALC_KEYS = ['board','margin','pins','thread','max','boardColor','threadColor','bright','contrast','detail','local','base','bg','fade','bgDark','keep'];
+const S = { ...DEF };
+let mask = null, painting = false, erasing = false, cursor = null; // vùng quan trọng: canvas cùng tỉ lệ với ảnh
+let img = null;                // canvas ảnh gốc (đã thu nhỏ)
+let face = null, picking = null, pickView = null, maskAuto = false; // face: mắt, mắt, miệng theo ảnh gốc (gốc ở tâm ảnh, đơn vị = cạnh ngắn)
+let view = { x:0, y:0, zoom:1, rot:0 }; // x, y tính theo đường kính vòng đinh
+let res = null;                // { cfg, steps:[đinh...], pos }
+let worker = null, stale = false, playing = 0, shown = 0;
+
+/* ---------- tiện ích ---------- */
+const fmt = (n, d = 0) => n.toLocaleString('vi-VN', { minimumFractionDigits:d, maximumFractionDigits:d });
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+let toastT;
+function toast(t){ const e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 4000); }
+function download(name, text, type){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const toLin = v => v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
+const toSrgb = v => v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055;
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const lum = h => { const [r, g, b] = hex(h).map(toLin); return .2126 * r + .7152 * g + .0722 * b; };
+const ringD = c => c.board - 2 * c.margin;
+// Đinh 1 ở trên cùng, theo chiều kim đồng hồ. Trả tọa độ theo bán kính vòng đinh, trục y hướng xuống
+const pinXY = (i, n) => { const a = 2 * Math.PI * i / n - Math.PI / 2; return [Math.cos(a), Math.sin(a)]; };
+function threadLen(c, steps, upto = steps.length - 1){ // mét, gồm phần vòng qua đinh và 5% dự phòng
+  const r = ringD(c) / 2; let t = 0;
+  for (let i = 1; i <= upto; i++) t += 2 * r * Math.abs(Math.sin(Math.PI * (steps[i] - steps[i - 1]) / c.pins)) + Math.PI * c.pinD / 2;
+  return t / 1000 * 1.05;
+}
+function hours(sec){ const m = Math.round(sec / 60); return m < 60 ? m + ' phút' : Math.floor(m / 60) + ' giờ ' + (m % 60 ? m % 60 + ' phút' : ''); }
+
+/* ---------- vẽ 1 đường dây vào lưới độ phủ ----------
+   cov[p] = phần diện tích điểm ảnh đã bị dây che (0..1). t = độ dày dây tính bằng điểm ảnh. */
+function stamp(cov, W, x0, y0, x1, y1, t){
+  const steep = Math.abs(y1 - y0) > Math.abs(x1 - x0);
+  if (steep) { let q = x0; x0 = y0; y0 = q; q = x1; x1 = y1; y1 = q; }
+  if (x0 > x1) { let q = x0; x0 = x1; x1 = q; q = y0; y0 = y1; y1 = q; }
+  const dx = x1 - x0; if (dx < 1e-6) return;
+  const k = (y1 - y0) / dx, h = t * Math.sqrt(1 + k * k) / 2;
+  const a = Math.max(0, Math.round(x0)), b = Math.min(W, Math.round(x1));
+  for (let x = a; x < b; x++) {
+    const y = y0 + k * (x + .5 - x0), lo = y - h, hi = y + h;
+    for (let j = Math.max(0, Math.floor(lo)); j < hi && j < W; j++) {
+      const c = Math.min(hi, j + 1) - Math.max(lo, j);
+      const p = steep ? x * W + j : j * W + x;
+      cov[p] += (1 - cov[p]) * c;
+    }
+  }
+}
+
+/* ---------- mô phỏng ---------- */
+class Sim {
+  constructor(cv){ this.cv = cv; this.ctx = cv.getContext('2d'); this.W = cv.width; this.off = document.createElement('canvas'); this.off.width = this.off.height = this.W; this.cov = new Float32Array(this.W * this.W); this.k = 0; this.steps = null; }
+  geo(c){ const s = this.W / (c.board * PAD); return { s, m: this.W / 2, r: ringD(c) / 2 * s }; }
+  draw(c, steps, k, cur = -1){
+    const { s, m, r } = this.geo(c), W = this.W, sig = [c.board, c.margin, c.pins, c.thread].join();
+    if (steps !== this.steps || k < this.k || sig !== this.sig) { this.cov.fill(0); this.k = 0; this.steps = steps; this.sig = sig; }
+    const P = Array.from({ length: c.pins }, (_, i) => { const [x, y] = pinXY(i, c.pins); return [m + x * r, m + y * r]; });
+    for (; this.k < k; this.k++) { const a = P[steps[this.k]], b = P[steps[this.k + 1]]; stamp(this.cov, W, a[0], a[1], b[0], b[1], c.thread * s); }
+    // trộn màu theo ánh sáng thật (linear), giống mắt nhìn từ xa
+    const B = hex(c.boardColor).map(toLin), T = hex(c.threadColor).map(toLin), N = 1024, lut = [0, 1, 2].map(i => Uint8ClampedArray.from({ length: N + 1 }, (_, q) => 255 * toSrgb(B[i] + (T[i] - B[i]) * q / N)));
+    const id = this.id || (this.id = this.ctx.createImageData(W, W)), d = id.data, cov = this.cov;
+    for (let p = 0, q = 0; p < cov.length; p++, q += 4) { const v = cov[p] * N | 0; d[q] = lut[0][v]; d[q + 1] = lut[1][v]; d[q + 2] = lut[2][v]; d[q + 3] = 255; }
+    this.off.getContext('2d').putImageData(id, 0, 0);
+    const g = this.ctx; g.clearRect(0, 0, W, W); g.save();
+    g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = W * .012; g.shadowOffsetY = W * .004; g.fillStyle = c.boardColor;
+    g.beginPath(); g.arc(m, m, c.board / 2 * s, 0, 7); g.fill(); g.restore();
+    g.save(); g.beginPath(); g.arc(m, m, c.board / 2 * s, 0, 7); g.clip(); g.drawImage(this.off, 0, 0); g.restore();
+    if (cur >= 0 && cur < steps.length - 1) {
+      const a = P[steps[cur]], b = P[steps[cur + 1]];
+      g.strokeStyle = '#e03131'; g.lineWidth = W / 260; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      g.fillStyle = '#e03131'; g.beginPath(); g.arc(...b, W / 75, 0, 7); g.fill();
+    }
+    drawPins(g, c, P, s, W, m);
+  }
+}
+function drawPins(g, c, P, s, W, m){
+  const pr = Math.max(c.pinD / 2 * s, W / 900);
+  g.fillStyle = '#8d949e'; g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = W / 2400;
+  for (const p of P) { g.beginPath(); g.arc(p[0], p[1], pr, 0, 7); g.fill(); g.stroke(); }
+  const every = c.pins > 300 ? 20 : 10, R = c.board / 2 * s + W * .02;
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue('--muted'); g.font = `${Math.round(W / 62)}px "Segoe UI",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i < c.pins; i++) if (i === 0 || ((i + 1) % every === 0 && i + 1 <= c.pins - every / 3)) { const [x, y] = pinXY(i, c.pins); g.fillText(i + 1, m + x * R, m + y * R); }
+}
+
+/* ---------- ảnh ---------- */
+function placeImage(g, size, ring, cx, src = img){ // vẽ ảnh: ring = đường kính vòng đinh (điểm ảnh), cx = tâm
+  const k = view.zoom * ring / Math.min(img.width, img.height);
+  g.save(); g.translate(cx + view.x * ring, cx + view.y * ring); g.rotate(view.rot * Math.PI / 180); g.scale(k, k);
+  g.imageSmoothingQuality = 'high'; g.drawImage(src, -img.width / 2, -img.height / 2, img.width, img.height); g.restore();
+}
+function blur(src, W, r){ // làm mờ hộp 2 lượt
+  let a = src; r = Math.max(1, Math.round(r));
+  for (let n = 0; n < 2; n++) for (const [st, ln] of [[1, W], [W, 1]]) {
+    const o = new Float32Array(a.length);
+    for (let l = 0; l < W; l++) {
+      const o0 = l * ln; let sum = 0;
+      for (let i = -r; i <= r; i++) sum += a[o0 + clamp(i, 0, W - 1) * st];
+      for (let i = 0; i < W; i++) { o[o0 + i * st] = sum / (2 * r + 1); sum += a[o0 + Math.min(W - 1, i + r + 1) * st] - a[o0 + Math.max(0, i - r) * st]; }
+    }
+    a = o;
+  }
+  return a;
+}
+function fadeAt(x, y){ // 0 = giữ nguyên, 1 = toàn nền. Vùng giữ là hình bầu dục ở giữa, nhỏ dần theo thanh kéo
+  const d = Math.hypot((x - .5) / .84, y - .5) * 2, r = 1.2 - S.fade / 100 * .75, t = clamp((d - r) / .22 + .5, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function maskImage(W){ // vùng tô, 0..1
+  if (!mask) return null;
+  const cv = document.createElement('canvas'); cv.width = cv.height = W; const g = cv.getContext('2d', { willReadFrequently:true });
+  placeImage(g, W, W, W / 2, mask); const d = g.getImageData(0, 0, W, W).data, m = new Float32Array(W * W);
+  for (let i = 0; i < m.length; i++) m[i] = d[4 * i + 3] / 255;
+  return blur(m, W, W / 90);
+}
+let grayKey = '', grayVal = null;
+function grayPreview(W){ // đang tô cọ thì ảnh xám không đổi, khỏi tính lại
+  const k = JSON.stringify([view, S.boardColor, S.threadColor, S.bright, S.contrast, S.detail, S.local, S.bg, S.fade, S.bgDark]);
+  if (k !== grayKey) { grayVal = grayImage(W, false); grayKey = k; } return grayVal;
+}
+function localEq(v, W, amt){ // cân sáng từng vùng: chỗ nào cũng đủ sáng tối để thấy nét, kể cả mặt bị phẳng
+  const R = W * .09, m = blur(v, W, R), q = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i++) q[i] = (v[i] - m[i]) ** 2;
+  const s = blur(q, W, R);
+  for (let i = 0; i < v.length; i++) v[i] = clamp(v[i] * (1 - amt) + (.5 + (v[i] - m[i]) / (Math.sqrt(s[i]) + .05) * .28) * amt, 0, 1);
+}
+function grayImage(W, base = true){ // ảnh xám đã chỉnh, W = đường kính vòng đinh
+  const cv = document.createElement('canvas'); cv.width = cv.height = W;
+  const g = cv.getContext('2d', { willReadFrequently:true });
+  g.fillStyle = lum(S.boardColor) > lum(S.threadColor) ? '#fff' : '#000'; g.fillRect(0, 0, W, W); // ngoài ảnh: để trống, không quấn
+  placeImage(g, W, W, W / 2);
+  const d = g.getImageData(0, 0, W, W).data; let v = new Float32Array(W * W);
+  for (let i = 0; i < v.length; i++) v[i] = (.2126 * d[4 * i] + .7152 * d[4 * i + 1] + .0722 * d[4 * i + 2]) / 255;
+  if (S.detail > 0) { const b = blur(v, W, W / 28), a = S.detail / 100 * 1.4; for (let i = 0; i < v.length; i++) v[i] += (v[i] - b[i]) * a; }
+  // tự cân sáng: chỗ tối nhất về đen, sáng nhất về trắng
+  const h = new Uint32Array(256); let n = 0;
+  for (let y = 0; y < W; y += 2) for (let x = 0; x < W; x += 2) { const dx = x - W / 2, dy = y - W / 2; if (dx * dx + dy * dy < W * W / 4) { h[clamp(v[y * W + x] * 255 | 0, 0, 255)]++; n++; } }
+  let lo = 0, hi = 255, t = 0; while (lo < 255 && (t += h[lo]) < n * .01) lo++; t = 0; while (hi > 0 && (t += h[hi]) < n * .01) hi--;
+  const span = Math.max(.15, (hi - lo) / 255), c = 1 + S.contrast / 60, br = S.bright / 100;
+  for (let i = 0; i < v.length; i++) v[i] = clamp((v[i] - lo / 255) / span, 0, 1);
+  if (S.local > 0) localEq(v, W, S.local / 100);
+  for (let i = 0; i < v.length; i++) v[i] = clamp((v[i] - .5) * c + .5 + br, 0, 1);
+  if (S.bg) { const none = lum(S.boardColor) > lum(S.threadColor) ? 1 : 0, to = S.bg === 1 ? none : none + (1 - 2 * none) * S.bgDark / 100; for (let i = 0; i < v.length; i++) v[i] += (to - v[i]) * fadeAt(i % W / W, (i / W | 0) / W); }
+  // lớp dây nền: vùng trống nhất vẫn có ít dây, nhờ vậy nét sáng tối nhỏ mới hiện ra được
+  if (base && S.base > 0) { const b = S.base / 100, inv = lum(S.boardColor) < lum(S.threadColor); for (let i = 0; i < v.length; i++) v[i] = inv ? v[i] + (1 - v[i]) * b : v[i] * (1 - b); }
+  return v;
+}
+let imgQ = 0;
+function drawImg(){ if (!imgQ) imgQ = requestAnimationFrame(() => { imgQ = 0; drawImgNow(); }); }
+function drawImgNow(){
+  const cv = $('cvImg'), g = cv.getContext('2d'), W = cv.width, m = W / 2, s = W / (S.board * PAD), ring = ringD(S) * s;
+  g.clearRect(0, 0, W, W);
+  const dots = pts => { for (const q of pts) { const [x, y] = toRing(q); for (const [col, w] of [['#fff', 7], ['#e03131', 3]]) { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.arc(m + x * ring, m + y * ring, 11, 0, 7); g.stroke(); } } };
+  if (picking) { placeImage(g, W, ring, m); dots(picking); return; } // đang chấm mắt, miệng: hiện ảnh gốc cho dễ thấy
+  if (img) {
+    g.globalAlpha = .22; placeImage(g, W, ring, m); g.globalAlpha = 1;
+    const Q = 460, v = grayPreview(Q), o = document.createElement('canvas'); o.width = o.height = Q;
+    const og = o.getContext('2d'), id = og.createImageData(Q, Q);
+    for (let i = 0; i < v.length; i++) { id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = v[i] * 255; id.data[4 * i + 3] = 255; }
+    og.putImageData(id, 0, 0);
+    g.save(); g.beginPath(); g.arc(m, m, ring / 2, 0, 7); g.clip(); g.drawImage(o, m - ring / 2, m - ring / 2, ring, ring);
+    if (mask) { g.globalAlpha = painting ? .45 : .2; placeImage(g, W, ring, m, mask); }
+    g.restore();
+    if (face && !painting) dots(face);
+    if (!face && !painting) for (const [col, w] of [['rgba(255,255,255,.9)', 6], ['#e03131', 3]]) { g.strokeStyle = col; g.lineWidth = w; g.setLineDash([16, 12]); g.beginPath(); g.ellipse(m, m, ring * .3, ring * .41, 0, 0, 7); g.stroke(); g.setLineDash([]); }
+  } else { g.fillStyle = S.boardColor; g.beginPath(); g.arc(m, m, S.board / 2 * s, 0, 7); g.fill(); }
+  g.strokeStyle = '#8d949e'; g.lineWidth = 2; g.beginPath(); g.arc(m, m, S.board / 2 * s, 0, 7); g.stroke();
+  drawPins(g, S, Array.from({ length: S.pins }, (_, i) => { const [x, y] = pinXY(i, S.pins); return [m + x * ring / 2, m + y * ring / 2]; }), s, W, m);
+  if (painting && cursor) for (const [col, w] of [['#fff', 5], ['#111', 2]]) { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.arc(m + cursor[0] * ring, m + cursor[1] * ring, +$('brush').value / 200 * ring, 0, 7); g.stroke(); }
+}
+/* ---------- canh mặt theo 3 điểm ---------- */
+const FACE_FIT = 2.9, FACE_MIN = .26; // đường kính vòng = 2,9 lần khoảng mắt - miệng; dưới FACE_MIN là mặt quá nhỏ
+function toRing([x, y]){ const t = view.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t); return [view.x + (x * c - y * s) * view.zoom, view.y + (x * s + y * c) * view.zoom]; }
+function fromRing(p){ const t = -view.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), x = p[0] - view.x, y = p[1] - view.y; return [(x * c - y * s) / view.zoom, (x * s + y * c) / view.zoom]; }
+function faceGeo([a, b, m]){ const ex = (a[0] + b[0]) / 2, ey = (a[1] + b[1]) / 2; return { ex, ey, d:Math.hypot(m[0] - ex, m[1] - ey), eyes:Math.hypot(a[0] - b[0], a[1] - b[1]) }; }
+function faceBad(){ // '' = ổn
+  if (!face) return '';
+  if (faceGeo(face).d * view.zoom < FACE_MIN) return 'Mặt đang nhỏ trong vòng tròn, mắt và miệng sẽ mờ.';
+  return face.some(q => Math.hypot(...toRing(q)) > .46) ? 'Mắt hoặc miệng đang nằm sát mép hay ngoài vòng tròn.' : '';
+}
+function setPick(on){
+  if (!!picking === on) return;
+  if (on) { setPaint(false); tab('img'); pickView = { ...view }; view = { x:0, y:0, zoom:Math.max(.3, Math.min(img.width, img.height) / Math.max(img.width, img.height)), rot:view.rot }; picking = []; }
+  else { picking = null; view = pickView; pickView = null; }
+  syncView(); pickUI(); notes(); drawImg();
+}
+function pickUI(){
+  $('pickHint').hidden = !picking; $('cvImg').style.cursor = picking ? 'crosshair' : '';
+  if (picking) $('pickHint').textContent = ['Bấm vào giữa con mắt bên trái (1/3).', 'Bấm vào giữa con mắt bên phải (2/3).', 'Bấm vào giữa miệng (3/3).'][picking.length] + ' Lăn chuột để phóng to cho dễ bấm.';
+}
+function pickAt(p){
+  const q = fromRing(p); if (Math.abs(q[0]) > img.width / Math.min(img.width, img.height) / 2 || Math.abs(q[1]) > img.height / Math.min(img.width, img.height) / 2) return;
+  picking.push(q); if (picking.length < 3) { pickUI(); drawImg(); return; }
+  const f = picking, o = faceGeo(f), up = toRing([o.ex, o.ey]), mo = toRing(f[2]);
+  if (mo[1] <= up[1] || o.d < .01 || o.d < o.eyes * .4) { picking = []; pickUI(); drawImg(); toast('Ba điểm chưa đúng: miệng phải nằm dưới hai mắt. Bấm lại từ mắt bên trái.'); return; }
+  setPick(false); fitFace(f);
+}
+function fitFace(f){
+  const o = faceGeo(f), want = 1 / (o.d * FACE_FIT); face = f; view.x = view.y = 0; view.zoom = clamp(want, .3, 6);
+  const c = toRing([o.ex + (f[2][0] - o.ex) * .24, o.ey + (f[2][1] - o.ey) * .24]); view.x = -c[0]; view.y = -c[1];
+  if (!mask || maskAuto) { newMask(); maskAuto = true; } // vùng người dùng tự tô thì giữ, chỉ thêm vào
+  const g = mask.getContext('2d'), u = Math.min(mask.width, mask.height), t = -view.rot * Math.PI / 180;
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = '#e03131';
+  const spot = (x, y, up, rx, ry) => { g.beginPath(); g.ellipse(mask.width / 2 + (x + Math.sin(t) * up * o.d) * u, mask.height / 2 + (y - Math.cos(t) * up * o.d) * u, rx * o.d * u, ry * o.d * u, t, 0, 7); g.fill(); };
+  spot(...f[0], .08, .36, .27); spot(...f[1], .08, .36, .27); spot(...f[2], 0, .42, .2); spot((o.ex + f[2][0]) / 2, o.ey + (f[2][1] - o.ey) * .62, 0, .25, .16);
+  syncView(); changed(); toast(want > 6 ? 'Mặt trong ảnh quá nhỏ, nên chọn ảnh chụp gần hơn.' : 'Đã canh mặt. Giờ bấm Tính đường dây.');
+}
+function newMask(){ mask = document.createElement('canvas'); const k = Math.min(1, 700 / Math.max(img.width, img.height)); mask.width = Math.max(1, Math.round(img.width * k)); mask.height = Math.max(1, Math.round(img.height * k)); }
+$('btnFace').onclick = () => setPick(!picking);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) setPick(false); });
+function setImage(src, w, h){
+  const k = Math.min(1, 1800 / Math.max(w, h)); img = document.createElement('canvas');
+  img.width = Math.max(1, Math.round(w * k)); img.height = Math.max(1, Math.round(h * k));
+  const g = img.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, img.width, img.height); g.drawImage(src, 0, 0, img.width, img.height);
+  setPick(false); face = null; mask = null; maskAuto = false; grayKey = ''; setPaint(false); view = { x:0, y:0, zoom:1, rot:0 }; $('imgTools').hidden = false; $('empty').hidden = true; $('btnCalc').disabled = false;
+  if (!worker) $('calcNote').textContent = 'Canh mặt xong thì bấm tính, thường mất 10 tới 40 giây.';
+  tab('img'); syncView(); changed();
+}
+function loadFile(f){
+  if (!f) return;
+  const u = URL.createObjectURL(f), im = new Image();
+  im.onload = () => { setImage(im, im.naturalWidth, im.naturalHeight); URL.revokeObjectURL(u); };
+  im.onerror = () => { URL.revokeObjectURL(u); toast('Không đọc được ảnh này. Hãy dùng ảnh JPG hoặc PNG.'); };
+  im.src = u;
+}
+
+/* ---------- tính đường dây (chạy nền) ---------- */
+function solver(){
+  onmessage = e => {
+    // U[p] = phần ván còn hở ở điểm p. Dây phủ lên thì nhân vào, gỡ dây ra thì chia lại
+    const { T, K, W, n, t, max, skip, over } = e.data, U = new Float32Array(W * W).fill(1), X = [], Y = [];
+    for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n - Math.PI / 2; X.push(W / 2 + Math.cos(a) * (W / 2 - 1)); Y.push(W / 2 + Math.sin(a) * (W / 2 - 1)); }
+    const used = new Uint8Array(n * n), mark = (i, j, v) => { used[i * n + j] = used[j * n + i] = v; };
+    const far = (i, j) => { const d = Math.abs(i - j); return Math.min(d, n - d) >= skip; };
+    const line = (i, j, f) => {
+      let x0 = X[i], y0 = Y[i], x1 = X[j], y1 = Y[j], q; const st = Math.abs(y1 - y0) > Math.abs(x1 - x0);
+      if (st) { q = x0; x0 = y0; y0 = q; q = x1; x1 = y1; y1 = q; }
+      if (x0 > x1) { q = x0; x0 = x1; x1 = q; q = y0; y0 = y1; y1 = q; }
+      const k = (y1 - y0) / (x1 - x0), xa = Math.round(x0); return f(st, k, Math.min(1, t * Math.sqrt(1 + k * k)), xa, Math.round(x1), y0 + k * (xa + .5 - x0));
+    };
+    const wind = (i, j, undo) => line(i, j, (st, k, a, xa, xb, y) => {
+      for (let x = xa; x < xb; x++, y += k) {
+        const f = y - .5, j0 = Math.floor(f), w = f - j0, p = st ? x * W + j0 : j0 * W + x, r = p + (st ? 1 : W), u = 1 - a * (1 - w), v = 1 - a * w;
+        if (undo) { U[p] /= u; if (r < U.length) U[r] /= v; } else { U[p] *= u; if (r < U.length) U[r] *= v; }
+      }
+    });
+    // Điểm của 1 đường: e = độ tối còn thiếu, thêm dây làm sai số bình phương giảm 2ed - d². K = độ quan trọng
+    // (chỗ có nét như mắt, miệng cao hơn), over = mức phạt khi dây đi qua chỗ đã đủ tối
+    const score = (i, j, perLen) => line(i, j, (st, k, a, xa, xb, y) => {
+      let sum = 0;
+      for (let x = xa; x < xb; x++, y += k) { const p = st ? x * W + (y | 0) : (y | 0) * W + x, d = U[p] * a, g = d * (2 * (T[p] - 1 + U[p]) - d) * K[p]; sum += g > 0 ? g : g * over; }
+      return perLen ? (xb > xa ? sum / Math.sqrt(xb - xa) : 0) : sum;
+    });
+    let cur = 0, part = [0]; const all = [0];
+    for (let s = 1; s <= max; s++) {
+      let best = 0, bj = -1;
+      for (let o = skip; o <= n - skip; o++) { const j = (cur + o) % n; if (used[cur * n + j]) continue; const g = score(cur, j, true); if (g > best) { best = g; bj = j; } }
+      if (bj < 0) break;
+      wind(cur, bj); mark(cur, bj, 1); cur = bj; part.push(bj); all.push(bj);
+      if (part.length >= 60) { postMessage({ part }); part = []; }
+    }
+    postMessage({ part });
+    // Dò lại từng đinh: gỡ 2 đường nối vào đinh đó, tìm đinh khác làm tranh giống hơn. Dây quá dày so với lưới thì bỏ qua
+    if (t * 1.42 < .9) for (let k = 1, N = all.length - 1; k < N; k++) {
+      const A = all[k - 1], B = all[k + 1], old = all[k]; wind(A, old, true); wind(old, B, true); mark(A, old, 0); mark(old, B, 0);
+      let best = -Infinity, bj = old;
+      for (let j = 0; j < n; j++) { if (!far(j, A) || !far(j, B) || used[A * n + j] || used[B * n + j]) continue; const g = score(A, j) + score(j, B); if (g > best) { best = g; bj = j; } }
+      all[k] = bj; wind(A, bj); wind(bj, B); mark(A, bj, 1); mark(bj, B, 1);
+      if (k % 300 === 0) postMessage({ all, fine: k / N });
+    }
+    postMessage({ all, done: true });
+  };
+}
+const TUNE = { gamma:1.5, gammaInv:2, focus:12, boost:2, bgLess:.6 };
+function target(W){ // T = phần diện tích cần dây che ở từng điểm, K = độ quan trọng của điểm đó
+  const v = grayImage(W), inv = lum(S.boardColor) < lum(S.threadColor), T = new Float32Array(v.length), K = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i++) T[i] = inv ? Math.pow(v[i], TUNE.gammaInv) : 1 - Math.pow(v[i], TUNE.gamma);
+  const b = blur(v, W, W / 40); for (let i = 0; i < v.length; i++) K[i] = Math.abs(v[i] - b[i]);
+  const k = blur(K, W, W / 60); for (let i = 0; i < v.length; i++) K[i] = 1 + TUNE.focus * k[i];
+  const m = maskImage(W); if (m) for (let i = 0; i < v.length; i++) K[i] *= 1 + TUNE.boost * m[i];
+  if (S.bg) for (let i = 0; i < v.length; i++) K[i] *= 1 - TUNE.bgLess * fadeAt(i % W / W, (i / W | 0) / W); // nền ít quan trọng: cho dây đi qua
+  return { T, K };
+}
+function calc(){
+  if (worker) { worker.terminate(); worker = null; endCalc('Đã dừng.'); return; }
+  if (!img || !valid()) return;
+  if (picking) setPick(false);
+  const bad = faceBad(); if (bad && !confirm(bad + ' Vẫn tính?')) return;
+  if (res && res.pos > 0 && !confirm('Tranh đang quấn tới bước ' + fmt(res.pos) + '. Tính lại sẽ thay bằng đường dây mới. Tiếp tục?')) return;
+  stopPlay();
+  const W = 460, c = { ...S }, t = c.thread / (ringD(c) / W), keep = res; let steps = [];
+  const url = URL.createObjectURL(new Blob(['(' + solver + ')()'], { type:'text/javascript' }));
+  worker = new Worker(url); URL.revokeObjectURL(url);
+  const { T, K } = target(W);
+  stale = false; res = { cfg:c, steps, pos:0 };
+  $('btnCalc').textContent = 'Dừng'; $('prog').hidden = false; $('prog').value = 0; $('secOut').hidden = true; $('btnSave').disabled = true;
+  $('tabSim').disabled = false; tab('sim'); $('player').hidden = true; $('stale').hidden = true;
+  worker.onmessage = e => {
+    const d = e.data;
+    if (d.all) { steps = d.all; res.steps = steps; $('prog').value = .5 + (d.fine || 1) / 2; $('calcNote').textContent = 'Đang dò lại từng đinh cho nét hơn: ' + Math.round((d.fine || 1) * 100) + '%. Bấm Dừng để lấy luôn bản này.'; }
+    else { for (const p of d.part) steps.push(p); $('prog').value = steps.length / c.max / 2; $('calcNote').textContent = 'Đang tính: ' + fmt(Math.max(0, steps.length - 1)) + ' đường'; }
+    if (steps.length > 1) simDraw(steps.length - 1);
+    if (d.done) {
+      worker.terminate(); worker = null;
+      if (steps.length < 2) { res = keep; endCalc('Không tìm được đường dây nào. Thử tăng tương phản hoặc đổi màu dây.'); return; }
+      endCalc(steps.length - 1 < c.max ? 'Xong. Dừng sớm vì thêm dây không làm tranh giống hơn.' : 'Xong.');
+    }
+  };
+  worker.onerror = () => { worker = null; res = keep; endCalc('Máy không tính được. Hãy thử trình duyệt Chrome hoặc Edge mới.'); };
+  worker.postMessage({ T, K, over:(lum(S.boardColor) < lum(S.threadColor) ? .3 : .25) * Math.pow(8, S.keep / 100), W, n:c.pins, t, max:c.max, skip:Math.max(2, Math.round(c.pins / 14)) }, [T.buffer, K.buffer]);
+}
+function endCalc(msg){
+  $('btnCalc').textContent = 'Tính đường dây'; $('prog').hidden = true; $('calcNote').textContent = msg;
+  if (res && res.steps.length < 2) res = null;
+  showResult(); save();
+}
+function showResult(){
+  const ok = !!res; $('secOut').hidden = !ok; $('tabSim').disabled = !ok; $('btnSave').disabled = !ok;
+  if (!ok) { tab('img'); return; }
+  const n = res.steps.length - 1; $('seek').max = n;
+  $('oN').textContent = fmt(n); $('oLen').textContent = fmt(Math.ceil(threadLen(res.cfg, res.steps) / 10) * 10) + ' m'; $('oTime').textContent = hours(n * S.sec);
+  $('btnWind').textContent = res.pos > 0 ? (res.pos >= n ? 'Xem lại các bước' : 'Quấn tiếp từ bước ' + fmt(res.pos + 1)) : 'Bắt đầu quấn';
+  tab('sim'); simDraw(n); syncStale();
+}
+
+/* ---------- xem mô phỏng ---------- */
+const sim = new Sim($('cvSim')); let wsim = null, simQ = 0;
+function simDraw(k){
+  shown = k; $('seek').value = k; $('seekO').textContent = fmt(k) + ' / ' + fmt(res.steps.length - 1);
+  if (!simQ) simQ = requestAnimationFrame(() => { simQ = 0; if (res) { sim.draw(res.cfg, res.steps, Math.min(shown, res.steps.length - 1)); if (far) drawFar(); } });
+}
+let far = false; const farTmp = document.createElement('canvas'); farTmp.width = farTmp.height = 600;
+function drawFar(){ // thu nhỏ 2 lượt cho dây hoà vào nhau như mắt nhìn từ xa
+  const a = farTmp.getContext('2d'), b = $('cvFar').getContext('2d'); for (const g of [a, b]) g.imageSmoothingQuality = 'high';
+  a.clearRect(0, 0, 600, 600); a.drawImage(sim.cv, 0, 0, 600, 600); b.clearRect(0, 0, 360, 360); b.drawImage(farTmp, 0, 0, 360, 360);
+}
+$('btnFar').onclick = () => { far = !far; $('btnFar').classList.toggle('on', far); $('btnFar').setAttribute('aria-pressed', far); tab('sim'); if (far) drawFar(); };
+function tab(t){
+  const s = t === 'sim'; if (s && picking) setPick(false); if (!s) stopPlay();
+  $('tabSim').classList.toggle('on', s); $('tabImg').classList.toggle('on', !s);
+  $('cvSim').hidden = !s || far; $('cvFar').hidden = !s || !far; $('btnFar').hidden = !s; $('cvImg').hidden = s; $('empty').hidden = s || !!img; $('player').hidden = !s || !!worker; if (!s) drawImg();
+}
+function stopPlay(){ cancelAnimationFrame(playing); playing = 0; $('btnPlay').textContent = 'Chạy'; }
+$('btnPlay').onclick = () => {
+  if (playing) return stopPlay();
+  const n = res.steps.length - 1; let k = shown >= n ? 0 : shown, last = performance.now(); $('btnPlay').textContent = 'Dừng';
+  const tick = now => { k = Math.min(n, k + (now - last) / 1000 * +$('speed').value); last = now; simDraw(Math.floor(k)); if (k >= n) stopPlay(); else playing = requestAnimationFrame(tick); };
+  playing = requestAnimationFrame(tick);
+};
+$('seek').oninput = e => { stopPlay(); simDraw(+e.target.value); };
+$('tabImg').onclick = () => tab('img'); $('tabSim').onclick = () => tab('sim');
+
+/* ---------- cài đặt ---------- */
+function valid(){ return !document.querySelector('aside input.bad'); }
+function syncStale(){ $('stale').hidden = !(res && stale && !worker); }
+function changed(){ if (res) stale = true; syncStale(); notes(); drawImg(); save(); }
+function notes(){
+  const r = ringD(S), gap = Math.PI * r / S.pins, free = gap - S.pinD, e = $('gapNote');
+  e.textContent = `Vòng đinh ${fmt(r)} mm, hai đinh cách nhau ${fmt(gap, 1)} mm.` + (free < 3 ? ' Quá sát, khó luồn dây: giảm số đinh hoặc dùng ván lớn hơn.' : '');
+  e.classList.toggle('warn', free < 3);
+  for (const [id, P] of [['btnPreset', PRESET], ['btnPresetHi', PRESET_HI]]) $(id).classList.toggle('on', Object.keys(P).every(k => S[k] === P[k]));
+  const bad = faceBad(), fb = $('btnFace'); fb.classList.toggle('go', !face && !picking); fb.classList.toggle('on', !!picking); fb.setAttribute('aria-pressed', !!picking); fb.textContent = picking ? 'Bỏ canh mặt' : face ? 'Canh lại mặt' : 'Canh mặt';
+  $('faceNote').textContent = bad ? bad + ' Bấm Canh lại mặt.' : face ? 'Đã canh. Máy ưu tiên dây cho mắt, mũi, miệng.' : 'Ảnh có mặt người thì bấm Canh mặt trước khi tính: chấm 2 mắt và miệng, trang tự phóng to cho vừa.'; $('faceNote').classList.toggle('warn', !!bad);
+  $('bgTools').hidden = !S.bg; $('rDark').hidden = S.bg !== 2;
+  $('colorNote').hidden = Math.abs(lum(S.boardColor) - lum(S.threadColor)) > .2;
+}
+function syncInputs(){ document.querySelectorAll('[data-k]').forEach(i => { i.value = S[i.dataset.k]; i.classList.remove('bad'); const o = i.parentNode.querySelector('output'); if (o) o.textContent = i.value; }); $('wSec').value = S.sec; }
+document.querySelectorAll('[data-k]').forEach(i => i.addEventListener('input', () => {
+  const k = i.dataset.k;
+  if (i.type === 'color') S[k] = i.value;
+  else if (k === 'bg') S.bg = +i.value;
+  else {
+    const v = parseFloat(i.value), ok = isFinite(v) && v >= +i.min && v <= +i.max && !(k === 'margin' && v * 2 > S.board * .6) && !(k === 'board' && S.margin * 2 > v * .6);
+    i.classList.toggle('bad', !ok); $('btnCalc').disabled = !worker && (!img || !valid()); if (!ok) return;
+    S[k] = k === 'pins' || k === 'max' ? Math.round(v) : v;
+  }
+  const o = i.parentNode.querySelector('output'); if (o) o.textContent = i.value;
+  if (CALC_KEYS.includes(k)) changed(); else { notes(); save(); }
+}));
+
+/* ---------- căn ảnh ---------- */
+const Z = { to: z => Math.log(z / .3) / Math.log(20) * 100, from: p => .3 * Math.pow(20, p / 100) }; // 30% .. 600%
+function syncView(){ $('zoom').value = Z.to(view.zoom); $('zoomO').textContent = Math.round(view.zoom * 100) + '%'; $('rot').value = view.rot; $('rotO').textContent = Math.round(view.rot) + '°'; }
+function zoomAt(f, px = 0, py = 0){ const z = clamp(view.zoom * f, .3, 6); f = z / view.zoom; view.x = px + (view.x - px) * f; view.y = py + (view.y - py) * f; view.zoom = z; syncView(); changed(); }
+$('zoom').oninput = e => zoomAt(Z.from(+e.target.value) / view.zoom);
+$('rot').oninput = e => { view.rot = +e.target.value; syncView(); changed(); };
+$('btnFit').onclick = () => { view = { x:0, y:0, zoom:1, rot:0 }; syncView(); changed(); };
+$('btnReset').onclick = () => { for (const k of ['bright', 'contrast', 'detail', 'local']) S[k] = DEF[k]; syncInputs(); changed(); };
+{
+  const cv = $('cvImg'), pt = new Map(); let tap = null; // tap: bấm tại chỗ, chưa kéo
+  const unit = () => cv.getBoundingClientRect().width / PAD * ringD(S) / S.board;
+  const rel = (x, y) => { const r = cv.getBoundingClientRect(); return [(x - r.left - r.width / 2) / unit(), (y - r.top - r.height / 2) / unit()]; };
+  cv.addEventListener('pointerdown', e => { if (!img) return; cv.setPointerCapture(e.pointerId); pt.set(e.pointerId, [e.clientX, e.clientY]); tap = pt.size === 1 && e.button === 0 ? [e.clientX, e.clientY] : null; cv.classList.add('drag'); });
+  cv.addEventListener('pointermove', e => {
+    const o = pt.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY];
+    if (pt.size === 1 && painting) dab(rel(...o), rel(...n));
+    else if (pt.size === 1) { if (picking && tap && Math.hypot(n[0] - tap[0], n[1] - tap[1]) < 6) return; tap = null; view.x += (n[0] - o[0]) / unit(); view.y += (n[1] - o[1]) / unit(); changed(); }
+    else if (pt.size === 2) { const q = [...pt].find(([id]) => id !== e.pointerId)[1], d = p => Math.hypot(p[0] - q[0], p[1] - q[1]); if (d(o) > 5) zoomAt(d(n) / d(o), ...rel((n[0] + q[0]) / 2, (n[1] + q[1]) / 2)); }
+    pt.set(e.pointerId, n);
+  });
+  const dab = (a, b) => { // tô 1 nét từ a tới b (tọa độ theo đường kính vòng đinh), ghi vào ảnh gốc nên kéo / xoay ảnh vẫn đúng chỗ
+    if (!mask) { if (erasing) return; newMask(); }
+    maskAuto = false;
+    const u = Math.min(mask.width, mask.height) / view.zoom, t = -view.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    const im = p => { const x = p[0] - view.x, y = p[1] - view.y; return [mask.width / 2 + (x * c - y * s) * u, mask.height / 2 + (x * s + y * c) * u]; };
+    const g = mask.getContext('2d'); g.globalCompositeOperation = erasing ? 'destination-out' : 'source-over'; g.strokeStyle = '#e03131'; g.lineCap = 'round'; g.lineWidth = +$('brush').value / 100 * u;
+    const A = im(a), B = im(b); g.beginPath(); g.moveTo(...A); g.lineTo(B[0] + .01, B[1]); g.stroke(); drawImg();
+  };
+  cv.addEventListener('pointerdown', e => { if (img && painting && pt.size === 1 && e.button === 0) { cursor = rel(e.clientX, e.clientY); dab(cursor, cursor); } });
+  cv.addEventListener('pointermove', e => { if (painting) { cursor = rel(e.clientX, e.clientY); drawImg(); } });
+  cv.addEventListener('pointerleave', () => { cursor = null; if (painting) drawImg(); });
+  const up = e => { const had = pt.delete(e.pointerId); if (!pt.size) { cv.classList.remove('drag'); if (had && painting) changed(); } };
+  cv.addEventListener('pointerup', e => { const t = tap; tap = null; up(e); if (picking && t) pickAt(rel(...t)); }); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { if (!img) return; e.preventDefault(); zoomAt(Math.exp(-e.deltaY / 700), ...rel(e.clientX, e.clientY)); }, { passive:false });
+}
+function setPaint(on){ painting = on; erasing = false; cursor = null; $('brushTools').hidden = !on; $('btnErase').classList.remove('on'); $('btnErase').setAttribute('aria-pressed', false);
+  $('btnBrush').classList.toggle('on', on); $('btnBrush').setAttribute('aria-pressed', on); $('cvImg').style.cursor = on ? 'crosshair' : ''; drawImg(); }
+$('btnBrush').onclick = () => { setPick(false); setPaint(!painting); if (painting) tab('img'); };
+$('btnErase').onclick = () => { erasing = !erasing; $('btnErase').classList.toggle('on', erasing); $('btnErase').setAttribute('aria-pressed', erasing); tab('img'); };
+$('btnClear').onclick = () => { if (!mask) return; mask = null; maskAuto = false; tab('img'); changed(); };
+$('brush').oninput = e => $('brushO').textContent = e.target.value + '%';
+for (const id of ['imgFile', 'imgFile2']) $(id).onchange = e => { loadFile(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('stage').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('stage').classList.remove('over'); if (!worker) loadFile(e.dataTransfer.files[0]); });
+$('btnCalc').onclick = calc;
+
+/* ---------- quấn từng bước ---------- */
+let voice = false, autoT = 0, lock = null;
+function wOpen(){ stopPlay(); wsim ||= new Sim($('cvWind')); $('wind').hidden = false; $('wGoto').max = res.steps.length - 1; wDraw(); $('wNext').focus(); navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {}); }
+function wClose(){ wAuto(false); speechSynthesis?.cancel(); $('wind').hidden = true; lock?.release().catch(() => {}); lock = null; showResult(); $('btnWind').focus(); }
+function wDraw(){
+  const n = res.steps.length - 1, k = res.pos, st = res.steps, done = k >= n;
+  wsim.draw(res.cfg, st, k, done ? -1 : k);
+  $('wPos').textContent = done ? 'Đã quấn xong ' + fmt(n) + ' đường' : `Bước ${fmt(k + 1)} / ${fmt(n)}`;
+  $('wFrom').innerHTML = done ? 'Buộc dây vào đinh cuối' : (k === 0 ? 'Buộc dây vào đinh ' : 'Đang ở đinh ') + `<b>${st[k] + 1}</b>, kéo tới đinh`;
+  $('wTo').textContent = done ? st[n] + 1 : st[k + 1] + 1;
+  $('wAfter').textContent = done ? '' : st.slice(k + 2, k + 6).map(p => p + 1).join('   →   ');
+  $('wNext').disabled = done; $('wPrev').disabled = k <= 0; $('wProg').value = k / n;
+  $('wLeft').textContent = done ? '' : `Còn khoảng ${hours((n - k) * S.sec)}, đã dùng ${fmt(threadLen(res.cfg, st, k))} m dây`;
+}
+function say(){
+  if (!voice || res.pos >= res.steps.length - 1) return;
+  const u = new SpeechSynthesisUtterance(String(res.steps[res.pos + 1] + 1)), v = speechSynthesis.getVoices().find(v => /^vi/i.test(v.lang));
+  u.lang = 'vi-VN'; if (v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function wStep(d){ const n = res.steps.length - 1, p = clamp(res.pos + d, 0, n); if (p === res.pos) return; res.pos = p; wDraw(); say(); save(); if (p >= n) wAuto(false); }
+function wAuto(on){ clearInterval(autoT); autoT = on ? setInterval(() => wStep(1), S.sec * 1000) : 0; $('wAuto').textContent = on ? 'Dừng tự chạy' : 'Tự chạy'; $('wAuto').classList.toggle('on', !!on); }
+$('btnWind').onclick = wOpen; $('wClose').onclick = wClose; $('wNext').onclick = () => wStep(1); $('wPrev').onclick = () => wStep(-1);
+$('wAuto').onclick = () => wAuto(!autoT);
+$('wSec').onchange = e => { S.sec = clamp(parseFloat(e.target.value) || DEF.sec, 1, 60); e.target.value = S.sec; if (autoT) wAuto(true); wDraw(); save(); };
+$('wGo').onclick = () => { const v = parseInt($('wGoto').value); if (v >= 1 && v <= res.steps.length - 1) wStep(v - 1 - res.pos); else toast('Nhập số bước từ 1 tới ' + fmt(res.steps.length - 1) + '.'); };
+$('wVoice').onclick = () => {
+  if (!('speechSynthesis' in window)) return toast('Trình duyệt này không đọc được giọng nói.');
+  voice = !voice; $('wVoice').textContent = 'Đọc số: ' + (voice ? 'bật' : 'tắt'); $('wVoice').classList.toggle('on', voice);
+  if (voice) { const vs = speechSynthesis.getVoices(); if (vs.length && !vs.some(v => /^vi/i.test(v.lang))) toast('Máy chưa có giọng tiếng Việt, số có thể đọc bằng tiếng khác.'); say(); } else speechSynthesis.cancel();
+};
+addEventListener('keydown', e => {
+  if ($('wind').hidden) return;
+  if (e.key === 'Escape') return wClose();
+  if (/INPUT/.test(e.target.tagName)) { if (e.key === 'Enter' && e.target.id === 'wGoto') $('wGo').click(); return; }
+  if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && e.target.tagName !== 'BUTTON')) { e.preventDefault(); wStep(1); }
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); wStep(-1); }
+  if (e.key === 'Tab') { const f = [...$('wind').querySelectorAll('button:not(:disabled),input')], a = document.activeElement; if (e.shiftKey && a === f[0]) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && a === f.at(-1)) { e.preventDefault(); f[0].focus(); } }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('wind').hidden) navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {}); });
+
+/* ---------- xuất file ---------- */
+function dxf(c, hole){ // DXF R12, mm, gốc ở tâm ván
+  const o = ['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','9','$MEASUREMENT','70','1','0','ENDSEC','0','SECTION','2','TABLES','0','TABLE','2','LAYER','70','3'];
+  for (const [n, col] of [['MEP_VAN', 7], ['LO_DINH', 1], ['SO_DINH', 3]]) o.push('0','LAYER','2',n,'70','0','62',col,'6','CONTINUOUS');
+  o.push('0','ENDTAB','0','ENDSEC','0','SECTION','2','ENTITIES');
+  const cir = (l, x, y, r) => o.push('0','CIRCLE','8',l,'10',x.toFixed(4),'20',y.toFixed(4),'30','0','40',r.toFixed(4));
+  cir('MEP_VAN', 0, 0, c.board / 2);
+  const r = ringD(c) / 2, rt = r - Math.max(8, c.margin);
+  for (let i = 0; i < c.pins; i++) {
+    const [x, y] = pinXY(i, c.pins); cir('LO_DINH', x * r, -y * r, hole / 2);
+    if (i === 0 || (i + 1) % 10 === 0) { const tx = (x * rt).toFixed(4), ty = (-y * rt).toFixed(4); o.push('0','TEXT','8','SO_DINH','10',tx,'20',ty,'30','0','40','5','1',i + 1,'72','1','11',tx,'21',ty,'31','0','73','2'); }
+  }
+  o.push('0','ENDSEC','0','EOF'); return o.join('\r\n') + '\r\n';
+}
+$('btnDxf').onclick = () => { if (valid()) download(`tranh-day-${res.cfg.board}mm-${res.cfg.pins}dinh.dxf`, dxf(res.cfg, S.holeD), 'application/dxf'); };
+$('btnTxt').onclick = () => {
+  const c = res.cfg, l = ['Tranh dây', `Ván ${c.board} mm, vòng đinh ${ringD(c)} mm, ${c.pins} đinh, dây ${c.thread} mm`, 'Đinh 1 trên cùng, đếm theo chiều kim đồng hồ', `Buộc dây vào đinh ${res.steps[0] + 1}, rồi kéo lần lượt tới:`, ''];
+  for (let i = 1; i < res.steps.length; i++) l.push(i + '\t' + (res.steps[i] + 1));
+  download('tranh-day-danh-sach.txt', '\ufeff' + l.join('\r\n'), 'text/plain;charset=utf-8');
+};
+function buildPrint(){
+  const c = res.cfg, st = res.steps, n = st.length - 1;
+  const full = new Sim(Object.assign(document.createElement('canvas'), { width:1000, height:1000 })); full.draw(c, st, n);
+  const dark = document.body.classList.contains('dark'); document.body.classList.remove('dark');
+  const pins = new Sim(Object.assign(document.createElement('canvas'), { width:1000, height:1000 })); pins.draw({ ...c, boardColor:'#ffffff' }, st, 0);
+  full.draw(c, st, n); document.body.classList.toggle('dark', dark);
+  const rows = []; for (let i = 1; i <= n; i += 10) rows.push(`<div class="ln"><i></i><b>${i}</b>${st.slice(i, i + 10).map(p => `<span>${p + 1}</span>`).join('')}</div>`);
+  $('print').innerHTML = `<h1>Tranh dây, ${fmt(n)} đường</h1><div class="head"><div><img src="${full.cv.toDataURL()}" alt=""></div><div><img src="${pins.cv.toDataURL()}" alt=""></div>
+    <table><tr><td>Đường kính ván</td><td>${fmt(c.board)} mm</td></tr><tr><td>Đường kính vòng đinh</td><td>${fmt(ringD(c))} mm</td></tr><tr><td>Số đinh</td><td>${c.pins}, cỡ ${fmt(c.pinD, 1)} mm, cách nhau ${fmt(Math.PI * ringD(c) / c.pins, 1)} mm</td></tr><tr><td>Dây</td><td>dày ${fmt(c.thread, 2)} mm, cần khoảng ${fmt(Math.ceil(threadLen(c, st) / 10) * 10)} m</td></tr></table>
+    <div>Đinh 1 ở trên cùng, đếm theo chiều kim đồng hồ.<br>Buộc dây vào đinh <b>${st[0] + 1}</b>, rồi đọc bảng từ trái sang phải, mỗi dòng 10 đinh. Số nhạt đầu dòng là bước thứ mấy. Xong dòng nào đánh dấu ô vuông dòng đó.</div></div><div class="cols">${rows.join('')}</div>`;
+}
+$('btnPrint').onclick = async () => { buildPrint(); await Promise.all([...$('print').querySelectorAll('img')].map(i => i.decode().catch(() => {}))); print(); };
+
+/* ---------- lưu / mở ---------- */
+let saveT = 0;
+const pack = () => ({ app:'tranh-day', v:1, ver:VER, S, res: res && !worker ? { cfg:res.cfg, steps:res.steps, pos:res.pos } : null });
+function save(){ clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }
+function saveNow(){ if (worker) return; try { localStorage.setItem(KEY, JSON.stringify(pack())); } catch (e) {} }
+addEventListener('pagehide', saveNow);
+function cleanCfg(o){
+  const c = { ...DEF }; if (!o || typeof o !== 'object') return c;
+  for (const k in DEF) { const v = o[k]; if (typeof DEF[k] === 'number' ? Number.isFinite(v) : /^#[0-9a-f]{6}$/i.test(v)) c[k] = v; }
+  document.querySelectorAll('[data-k][min]').forEach(i => { c[i.dataset.k] = clamp(c[i.dataset.k], +i.min, +i.max); });
+  c.bg = [0, 1, 2].includes(c.bg) ? c.bg : 0; if (o.bg === undefined && o.fade > 0) c.bg = 1; // tranh lưu từ bản cũ
+  c.pins = Math.round(c.pins); c.max = Math.round(c.max); c.sec = clamp(c.sec, 1, 60); if (c.margin * 2 > c.board * .6) c.margin = c.board * .05; return c;
+}
+function unpack(o){
+  if (!o || o.app !== 'tranh-day') return false;
+  let r = null;
+  if (o.res) { const c = cleanCfg(o.res.cfg), st = o.res.steps; if (!Array.isArray(st) || st.length < 2 || st.length > 10001 || !st.every(p => Number.isInteger(p) && p >= 0 && p < c.pins)) return false; r = { cfg:c, steps:st, pos:clamp(o.res.pos | 0, 0, st.length - 1) }; }
+  Object.assign(S, cleanCfg(o.S)); res = r; stale = false; syncInputs(); notes(); showResult(); return true;
+}
+$('btnSave').onclick = () => { download('tranh-day.json', JSON.stringify(pack()), 'application/json'); toast('Đã lưu. Mở file này trên điện thoại bằng nút Mở tranh để quấn tiếp.'); };
+$('openFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || worker) return; let ok = false;
+  try { const o = JSON.parse(await f.text()); if (res && res.pos > 0 && !confirm('Mở tranh khác sẽ thay tranh đang quấn. Tiếp tục?')) return; ok = unpack(o); } catch (x) {}
+  if (ok) save(); else toast('File này không phải tranh đã lưu từ trang này.');
+};
+const usePreset = P => { if (worker) return; Object.assign(S, P); syncInputs(); $('btnCalc').disabled = !img || !valid(); changed(); if (img) tab('img'); toast(img ? 'Đã đặt. Canh mặt xong thì bấm Tính đường dây.' : 'Đã đặt. Giờ tải ảnh lên.'); };
+$('btnPreset').onclick = () => usePreset(PRESET); $('btnPresetHi').onclick = () => usePreset(PRESET_HI);
+$('btnTheme').onclick = () => { const d = document.body.classList.toggle('dark'); $('btnTheme').textContent = d ? 'Nền sáng' : 'Nền tối'; try { localStorage.setItem(KEY + '-nen', d ? '1' : '0'); } catch (e) {} drawImg(); if (res) simDraw(shown); };
+
+/* ---------- khởi động ---------- */
+try { if (localStorage.getItem(KEY + '-nen') === '1') $('btnTheme').click(); } catch (e) {}
+syncInputs(); syncView(); notes();
+let old = null; try { old = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+$('ver').textContent = 'bản ' + VER;
+let renewed = false;
+if (old && !(old.ver >= VER_CFG)) { renewed = true; old.S = { ...(old.res && old.res.pos > 0 ? old.res.cfg : DEF), ...PRESET }; if (!(old.res && old.res.pos > 0)) old.res = null; } // bản mới: bỏ số cũ, chỉ giữ tranh đang quấn dở
+if (!unpack(old)) tab('img');
+if (renewed) { if (res) { stale = true; syncStale(); } save(); toast('Trang đã lên bản ' + VER + '. Các cài đặt được đưa về mức mới' + (res ? ', tranh đang quấn vẫn giữ nguyên.' : '.')); }
+</script>
+</body>
+</html>
