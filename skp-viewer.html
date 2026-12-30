@@ -68,6 +68,34 @@
   #status{position:absolute;left:10px;bottom:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;color:var(--muted)}
   #info{position:absolute;right:10px;top:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;max-width:300px;display:none}
   #err{color:#c92a2a;white-space:pre-wrap}
+  #tem{display:flex;gap:4px;align-items:center}
+  #temNo{width:96px;font:inherit;font-weight:600;color:var(--ink);background:var(--panel);border:1px solid var(--accent);border-radius:6px;padding:5px 8px}
+  #bList{display:none}
+  #objList .row .no{font-weight:700;color:var(--accent);margin-right:5px}
+  #tip{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:none;max-width:92%;background:#1d2330;color:#fff;border-radius:8px;padding:8px 14px;font-size:14px;text-align:center;z-index:5}
+  #info .big{font-size:20px;font-weight:700;color:var(--accent)}
+  #info .act{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
+  #scan{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);padding:12px}
+  #scan .in{background:var(--panel);border-radius:12px;padding:12px;width:min(460px,100%);display:flex;flex-direction:column;gap:10px}
+  #scan .cam{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:1}
+  #scan video{width:100%;height:100%;object-fit:cover;display:block}
+  #scan .cam::after{content:"";position:absolute;inset:18%;border:3px solid var(--accent);border-radius:12px;pointer-events:none}
+  #scanMsg{min-height:20px;text-align:center}
+  #scan .act{display:flex;gap:8px;justify-content:center}
+  @media (max-width:760px){
+    #app{grid-template-columns:minmax(0,1fr);height:100dvh}
+    header{grid-column:1;flex-wrap:nowrap;overflow-x:auto;padding:8px}
+    header>*{flex:none}
+    header h1,header .sep{display:none}
+    button,select,label.btn{padding:8px 10px}
+    #temNo{font-size:16px;width:92px;padding:7px 8px} /* dưới 16px iPhone tự phóng trang */
+    #bList{display:block}
+    aside{position:fixed;z-index:10;left:0;bottom:0;top:52px;width:min(320px,86vw);display:none;box-shadow:4px 0 18px rgba(0,0,0,.3)}
+    aside.open{display:flex}
+    #info{left:8px;right:8px;top:auto;bottom:8px;max-width:none}
+    #status{display:none}
+    #drop .box{padding:28px 20px;margin:0 12px}
+  }
 </style>
 </head>
 <body>
@@ -75,6 +103,12 @@
   <header>
     <h1>SKP <span>Viewer</span></h1>
     <label class="btn">📂 Mở file .skp<input id="file" type="file" accept=".skp" hidden></label>
+    <div id="tem">
+      <input id="temNo" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Số tem" title="Gõ số tem nhãn ANT rồi Enter. Máy quét cầm tay: quét luôn, không cần bấm vào ô">
+      <button id="bFind" title="Tìm và zoom tới tấm có số tem này">🔍 Tìm</button>
+      <button id="bScan" title="Quét mã QR trên tem bằng camera">📷 Quét QR</button>
+    </div>
+    <button id="bList" title="Danh sách đối tượng">☰</button>
     <div class="sep"></div>
     <button id="bFit" title="Thu vừa màn hình (F)">⤢ Fit</button>
     <select id="selView" title="Góc nhìn">
@@ -138,6 +172,7 @@
     <div id="labels"></div>
     <div id="snap"></div>
     <div id="info"></div>
+    <div id="tip"></div>
     <div id="drop"><div class="box">
       <div class="big">Kéo thả file .skp vào đây</div>
       <div>hoặc bấm “📂 Mở file .skp”</div>
@@ -147,6 +182,15 @@
     <div id="status">Sẵn sàng</div>
   </main>
 </div>
+
+<div id="scan"><div class="in">
+  <div class="cam"><video id="scanVid" playsinline muted></video></div>
+  <div id="scanMsg"></div>
+  <div class="act">
+    <label class="btn">🖼 Chọn ảnh tem<input id="scanImg" type="file" accept="image/*" hidden></label>
+    <button id="scanClose">Đóng</button>
+  </div>
+</div></div>
 
 <script type="importmap">
 { "imports": {
@@ -286,10 +330,15 @@ let tags = new Map();      // layer -> {visible, objs:[]}
 let bbox = new THREE.Box3();
 let style = 'shaded';
 let selected = null;
+let boards = [];           // tấm có tem ANT: {no,name,where,objs:[],main,size}
+let focus = null;          // tấm đang chỉ rõ (các đối tượng khác mờ đi)
+let hiddenNos = new Set(); // số tem của tấm đang ẩn trong SketchUp
 let unit = 'mm';
 const matCache = [];
 const monoMat = new THREE.MeshStandardMaterial({ color:0xf4f4f4, roughness:.9, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
 const edgeMat = new THREE.LineBasicMaterial({ color:0x1a1a1a });
+const ghostMat = new THREE.MeshBasicMaterial({ color:0x8a93a3, transparent:true, opacity:.07, depthWrite:false, side:THREE.DoubleSide });
+const ghostEdgeMat = new THREE.LineBasicMaterial({ color:0x6b7380, transparent:true, opacity:.22, depthWrite:false });
 const selEdgeMat = new THREE.LineBasicMaterial({ color:0x1971c2 });
 
 function disposeModel(){
@@ -298,6 +347,7 @@ function disposeModel(){
   matCache.forEach(m => { m.map?.dispose(); m.dispose(); });
   matCache.length = 0;
   objects = []; tags = new Map(); selected = null;
+  boards = []; focus = null; hiddenNos = new Set(); $('info').style.display = 'none';
   clearMeasures();
 }
 
@@ -391,6 +441,7 @@ async function openFile(file){
         obj.group.add(ls); obj.edges.push(ls);
       }
     }
+    try { readLabels(parsed, sc, byKey); } catch(e){ console.warn('Tem nhãn:', e); boards = []; }
     for (const o of objects){
       if (!tags.has(o.layer)) tags.set(o.layer, { visible: !(sc.layerHidden?.[o.layer]), objs: [] });
       tags.get(o.layer).objs.push(o);
@@ -408,13 +459,189 @@ async function openFile(file){
     $('drop').style.display = 'none';
     setView('iso'); fit();
     setStatus(`Đã mở ${file.name} · ${objects.length} đối tượng · ${tris.toLocaleString()} tam giác · ${(t1-t0).toFixed(0)} ms`);
-    window.__skp = { sc, parsed, objects, toScreen, get measures(){ return measures; } };
+    tip(boards.length ? `${boards.length} tấm có tem: số ${noRange()}` : 'Tệp này chưa có tem ANT. Gán nhãn trong SketchUp rồi lưu lại để tìm theo số tem.');
+    window.__skp = { sc, parsed, objects, boards, findNo, scanImage, get focus(){ return focus; }, toScreen, get measures(){ return measures; } };
   }catch(e){
     console.error(e);
     $('drop').style.display = 'flex';
     $('err').textContent = 'Không đọc được file: ' + (e?.message || e);
     setStatus('Lỗi khi đọc file');
   }
+}
+
+/* ---------- tem nhãn ANT ---------- */
+// Tem là 1 group con nằm trong tấm, thuộc tính TuModule.lsig = ["v3", tên, số, ...] (tấm thường và tấm Dynamic), ldata = {no}
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+function labelOf(def){
+  for (const x of def?.instances || []){
+    const d = x.attributeDictionaries?.TuModule;
+    if (!d || !(d.label || d.lsig)) continue;
+    let sig = [], data = {};
+    try { sig = JSON.parse(d.lsig) || []; } catch(e){}
+    try { data = JSON.parse(d.ldata) || {}; } catch(e){}
+    const no = parseInt(data.no, 10) || parseInt(sig[2], 10) || 0;
+    if (no > 0) return { no, name: String(sig[1] || '') };
+  }
+  return null;
+}
+// buildScene đi từ ngoài vào trong: mỗi nhóm ghi hình của chính nó trước rồi mới tới nhóm con.
+// Đi lại đúng thứ tự đó để biết hình nào thuộc tấm nào
+function readLabels(parsed, sc, byKey){
+  if (!parsed) return;
+  const defs = parsed.definitions, get = id => defs.get ? defs.get(id) : defs[id];
+  const prims = sc.glbPrimitives, same = (a, b) => a && b && a.every((v, i) => v === b[i]);
+  const mul = (a, b) => { const o = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o.push(a[i*3]*b[j] + a[i*3+1]*b[3+j] + a[i*3+2]*b[6+j]); return o; };
+  const part = m => m?.length === 16 ? [m[0],m[4],m[8],m[1],m[5],m[9],m[2],m[6],m[10]] : m?.length >= 9 ? m.slice(0, 9) : [1,0,0,0,1,0,0,0,1];
+  let i = 0;
+  const hide = def => { // nhóm đang ẩn: chỉ nhớ số tem
+    const l = labelOf(def); if (l) hiddenNos.add(l.no);
+    (def?.instances || []).forEach(x => hide(get(x.refIdx)));
+  };
+  const walk = (node, def, depth, board, names, rot) => {
+    while (i < prims.length){
+      const info = sc.meshIndex?.[prims[i].geomName];
+      if (!info || (depth ? !(info.path.split(' / ').length === depth + 1 && info.definitionName === node.definitionName && same(info.positionMm, node.positionMm)) : info.path !== 'ROOT')) break;
+      const o = byKey.get((info.path || info.name) + '|' + (info.positionMm || []).join(','));
+      if (o && board && !o.board){ o.board = board; o.rot = rot; board.objs.push(o); }
+      i++;
+    }
+    const all = def?.instances || [], kids = node.children || [];
+    let list = all.filter(x => !x.hidden);
+    if (list.length !== kids.length) list = all.length === kids.length ? all : [];
+    else all.forEach(x => x.hidden && hide(get(x.refIdx)));
+    kids.forEach((k, n) => {
+      const d = list[n] && get(list[n].refIdx), l = labelOf(d);
+      const nm = k.nameIsGenerated ? '' : k.name;
+      let b = board;
+      if (l){ b = { no: l.no, name: l.name || nm || 'Tấm', where: names.join(' › '), objs: [] }; boards.push(b); }
+      walk(k, d, depth + 1, b, nm && !l ? [...names, nm] : names, list[n] ? mul(rot, part(list[n].matrix)) : rot);
+    });
+  };
+  walk(sc.sceneHierarchy, parsed.root, 0, null, [], [1,0,0,0,1,0,0,0,1]);
+  boards = boards.filter(b => b.objs.length);
+  for (const b of boards){ // thân tấm = hình to nhất; đo theo trục của chính tấm nên tấm xoay chéo vẫn đúng cỡ
+    let best = -1;
+    for (const o of b.objs){
+      const lo = [1e9,1e9,1e9], hi = [-1e9,-1e9,-1e9], R = o.rot;
+      const len = [0,1,2].map(c => Math.hypot(R[c], R[3+c], R[6+c]) || 1);
+      for (const m of o.meshes){
+        const a = m.geometry.attributes.position.array;
+        for (let q = 0; q < a.length; q += 3){
+          const x = a[q], y = -a[q+2], z = a[q+1];
+          for (let c = 0; c < 3; c++){ const v = (x*R[c] + y*R[3+c] + z*R[6+c]) / len[c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+        }
+      }
+      const d = hi.map((v, c) => v - lo[c]).sort((p, q) => q - p);
+      if (d[0]*d[1] > best){ best = d[0]*d[1]; b.main = o; b.size = d; }
+    }
+  }
+}
+function noRange(){
+  const n = boards.map(b => b.no);
+  return n.length ? (Math.min(...n) === Math.max(...n) ? n[0] : `${Math.min(...n)} đến ${Math.max(...n)}`) : '';
+}
+let tipT = 0;
+function tip(t, ms = 6000){
+  $('tip').textContent = t; $('tip').style.display = 'block';
+  clearTimeout(tipT); tipT = setTimeout(() => $('tip').style.display = 'none', ms);
+}
+function findNo(text){
+  const t = String(text).trim(), no = /^#?\s*0*(\d{1,9})$/.test(t) ? +RegExp.$1 : 0;
+  if (!objects.length){ tip('Mở tệp .skp của công trình trước, rồi mới tìm số tem.'); return false; }
+  if (!no){ tip(t ? `“${t.slice(0, 40)}” không phải số tem ANT.` : 'Gõ số tem cần tìm.'); return false; }
+  $('temNo').value = no;
+  const list = boards.filter(b => b.no === no);
+  if (!list.length){
+    tip(hiddenNos.has(no) ? `Tấm số ${no} đang ẩn trong tệp. Hiện tấm lên trong SketchUp rồi lưu lại.`
+      : boards.length ? `Không có tem số ${no}. Tệp này có ${boards.length} tấm có tem, số ${noRange()}.`
+      : 'Tệp này chưa có tem ANT. Gán nhãn trong SketchUp rồi lưu lại.');
+    return false;
+  }
+  $('tip').style.display = 'none';
+  focusOn(list[(list.indexOf(focus) + 1) % list.length]); // số trùng: tìm lại lần nữa thì sang tấm kế
+  return true;
+}
+function focusOn(b){
+  focus = b;
+  $('main').parentElement.querySelector('aside').classList.remove('open');
+  applyVisibility();
+  select(b ? b.main : null);
+  if (!b) return;
+  // giữ hướng đang nhìn; nếu đang nhìn vào cạnh tấm thì nghiêng đi cho thấy mặt tấm
+  const box = new THREE.Box3(); b.objs.forEach(o => box.expandByObject(o.group));
+  const R = b.main.rot, dim = [0,1,2].map(c => {
+    let lo = 1e9, hi = -1e9; const n = new THREE.Vector3(R[c], R[3+c], R[6+c]).normalize();
+    for (const m of b.main.meshes){ const a = m.geometry.attributes.position.array; for (let q = 0; q < a.length; q += 3){ const v = a[q]*n.x - a[q+2]*n.y + a[q+1]*n.z; if (v < lo) lo = v; if (v > hi) hi = v; } }
+    return { n, d: hi - lo };
+  }).sort((p, q) => p.d - q.d)[0];
+  const dir = camera.position.clone().sub(controls.target).normalize(), k = dir.dot(dim.n);
+  if (Math.abs(k) < .45) dir.addScaledVector(dim.n, (k < 0 ? -1 : 1) * .6).normalize();
+  camera.up.set(0, 0, 1);
+  if (Math.abs(dir.z) > .98) dir.set(dir.x + .2, dir.y - .3, dir.z).normalize();
+  fitBox(box, dir, 1.7);
+}
+
+/* ---------- quét mã QR ---------- */
+let qrLib = null, camStream = null, camRun = 0;
+async function loadQr(){
+  if (!qrLib){ const m = await import('https://esm.sh/jsqr@1.4.0'); qrLib = [m.default?.default, m.default, m.jsQR].find(f => typeof f === 'function'); }
+  return qrLib;
+}
+const qrCv = document.createElement('canvas'), qrCx = qrCv.getContext('2d', { willReadFrequently: true });
+function readQr(src, sw, sh, part, max){ // part = lấy phần giữa (0..1), max = cạnh lớn nhất khi đọc
+  const w = sw*part, h = sh*part, k = Math.min(1, max/Math.max(w, h));
+  qrCv.width = Math.max(1, Math.round(w*k)); qrCv.height = Math.max(1, Math.round(h*k));
+  qrCx.fillStyle = '#fff'; qrCx.fillRect(0, 0, qrCv.width, qrCv.height);
+  qrCx.drawImage(src, (sw-w)/2, (sh-h)/2, w, h, 0, 0, qrCv.width, qrCv.height);
+  const d = qrCx.getImageData(0, 0, qrCv.width, qrCv.height);
+  return qrLib(d.data, d.width, d.height)?.data || '';
+}
+function stopScan(){
+  camRun++;
+  camStream?.getTracks().forEach(t => t.stop()); camStream = null;
+  $('scanVid').srcObject = null; $('scan').style.display = 'none';
+}
+function gotQr(t){
+  if (!/^\s*\d{1,9}\s*$/.test(t)){ $('scanMsg').textContent = 'Mã này không phải tem ANT, thử mã khác.'; return false; }
+  stopScan(); navigator.vibrate?.(60); findNo(t); return true;
+}
+async function startScan(){
+  if (!objects.length) return tip('Mở tệp .skp của công trình trước, rồi mới quét tem.');
+  const run = ++camRun, msg = $('scanMsg'), vid = $('scanVid');
+  $('scan').style.display = 'flex'; msg.textContent = 'Đang mở camera…';
+  try { await loadQr(); } catch(e){ msg.textContent = 'Không tải được bộ đọc QR, cần có mạng.'; return; }
+  if (run !== camRun) return;
+  if (!navigator.mediaDevices?.getUserMedia){ msg.textContent = 'Trình duyệt không cho dùng camera ở đây. Hãy chọn ảnh chụp tem.'; return; }
+  try{
+    const st = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1920 }, height:{ ideal:1080 } } });
+    if (run !== camRun) return st.getTracks().forEach(t => t.stop());
+    camStream = st; vid.srcObject = st; await vid.play();
+  }catch(e){
+    if (run === camRun) msg.textContent = e?.name === 'NotAllowedError' ? 'Camera đang bị chặn. Cho phép camera cho trang này, hoặc chọn ảnh chụp tem.' : 'Không mở được camera. Hãy chọn ảnh chụp tem.';
+    return;
+  }
+  if (run !== camRun) return;
+  msg.textContent = 'Đưa mã QR trên tem vào khung.';
+  let n = 0;
+  const tick = () => {
+    if (run !== camRun) return;
+    const s = Math.min(vid.videoWidth, vid.videoHeight);
+    if (s && vid.readyState >= 2){
+      const t = readQr(vid, vid.videoWidth, vid.videoHeight, n++ % 2 ? 1 : .55, 800);
+      if (t && gotQr(t)) return;
+    }
+    setTimeout(tick, 110);
+  };
+  tick();
+}
+async function scanImage(f){
+  const msg = $('scanMsg'); msg.textContent = 'Đang đọc ảnh…';
+  try{
+    await loadQr();
+    const im = await createImageBitmap(f);
+    for (const [p, m] of [[1,1000],[1,1800],[.6,1000],[1,600],[.35,900],[1,3000]]){ const t = readQr(im, im.width, im.height, p, m); if (t) return gotQr(t); }
+    msg.textContent = 'Không thấy mã QR trong ảnh. Chụp gần và rõ hơn rồi thử lại.';
+  }catch(e){ msg.textContent = 'Không đọc được ảnh này.'; }
 }
 
 /* ---------- sidebar ---------- */
@@ -433,11 +660,11 @@ function buildSidebar(file, parsed, sc, tris, ms){
   $('tagCnt').textContent = tags.size;
   for (const o of objects){
     const row = document.createElement('div'); row.className = 'row'; o.row = row;
-    row.innerHTML = `<input type="checkbox" checked><span class="sw" style="background:${o.color||'#fff'}"></span><span class="nm" title="${o.path}">${o.label}</span>`;
+    row.innerHTML = `<input type="checkbox" checked><span class="sw" style="background:${o.color||'#fff'}"></span><span class="nm" title="${esc(o.path)}">${o.board?.main === o ? `<b class="no">#${o.board.no}</b>` : ''}${esc(o.label)}</span>`;
     const cb = row.querySelector('input'); o.cb = cb;
     cb.onclick = e => { e.stopPropagation(); o.visible = cb.checked; applyVisibility(); };
-    row.onclick = () => select(o);
-    row.ondblclick = () => { select(o); fit(o.group); };
+    row.onclick = () => { if (focus) focusOn(null); select(o); };
+    row.ondblclick = () => { if (o.board?.main === o) focusOn(o.board); else { select(o); fit(o.group); } };
     box.appendChild(row);
   }
   const tb = $('tags'); tb.innerHTML = '';
@@ -481,7 +708,7 @@ $('objFilter').oninput = e => {
   const q = e.target.value.trim().toLowerCase();
   let n = 0;
   objects.forEach(o => {
-    const hit = !q || (o.label + ' ' + o.name + ' ' + o.def + ' ' + o.path).toLowerCase().includes(q);
+    const hit = !q || ((o.board?.main === o ? '#' + o.board.no + ' ' : '') + o.label + ' ' + o.name + ' ' + o.def + ' ' + o.path).toLowerCase().includes(q);
     if (o.row) o.row.style.display = hit ? '' : 'none';
     n += hit;
   });
@@ -498,22 +725,38 @@ document.querySelectorAll('aside .sec').forEach(sec => {
 });
 
 function applyVisibility(){
-  for (const o of objects) o.group.visible = o.visible && (tags.get(o.layer)?.visible !== false);
+  for (const o of objects) o.group.visible = (focus && o.board === focus) || (o.visible && tags.get(o.layer)?.visible !== false);
 }
 function applyStyle(){
   for (const o of objects){
     for (const m of o.meshes){
       const base = m.userData.mat;
-      m.visible = style !== 'wire';
-      if (style === 'mono') m.material = monoMat;
-      else m.material = base;
       if (style === 'xray'){ base.transparent = true; base.opacity = Math.min(.35, base.userData.baseOpacity); base.depthWrite = false; }
       else { base.opacity = base.userData.baseOpacity; base.transparent = base.opacity < 1; base.depthWrite = !base.transparent; }
       base.needsUpdate = true;
     }
+  }
+  paint();
+}
+// tô đối tượng đang chọn / tấm đang chỉ rõ; khi chỉ rõ 1 tấm thì phần còn lại chỉ còn mờ mờ
+function paint(){
+  for (const o of objects){
+    const hot = focus ? o.board === focus : o === selected, ghost = focus && !hot;
+    for (const m of o.meshes){
+      m.visible = style !== 'wire' || !!(focus && hot);
+      m.renderOrder = focus && hot ? 5 : 0; // vẽ sau phần mờ: tấm khuất bên trong vẫn rõ màu
+      if (ghost){ m.material = ghostMat; continue; }
+      if (!hot){ m.material = style === 'mono' ? monoMat : m.userData.mat; continue; }
+      if (!m.userData.selMat){ m.userData.selMat = m.userData.mat.clone(); m.userData.selMat.emissive = new THREE.Color(0x1971c2); matCache.push(m.userData.selMat); }
+      const sm = m.userData.selMat, b = m.userData.mat;
+      sm.emissive.setHex(focus ? 0xd9480f : 0x1971c2); sm.emissiveIntensity = focus ? .55 : .35;
+      sm.opacity = focus ? 1 : b.opacity; sm.transparent = focus ? true : b.transparent; sm.depthWrite = focus ? true : b.depthWrite;
+      sm.needsUpdate = true;
+      m.material = sm;
+    }
     for (const e of o.edges){
-      e.visible = style !== 'shadedNoEdge';
-      e.material = o === selected ? selEdgeMat : edgeMat;
+      e.visible = style !== 'shadedNoEdge' || !!focus;
+      e.material = ghost ? ghostEdgeMat : hot && !focus ? selEdgeMat : edgeMat;
     }
   }
 }
@@ -523,29 +766,28 @@ function select(o){
   if (selected?.row) selected.row.classList.remove('sel');
   selected = o;
   if (o?.row){ o.row.classList.add('sel'); o.row.scrollIntoView({block:'nearest'}); }
-  for (const x of objects){
-    for (const m of x.meshes){
-      const mat = m.material;
-      if (mat.emissive) mat.emissive.setHex(0);
-    }
-  }
-  // highlight by cloning-free trick: tint edges + emissive on own materials
-  objects.forEach(x => x.meshes.forEach(m => m.material = (style === 'mono' ? monoMat : m.userData.mat)));
-  if (o){
-    o.meshes.forEach(m => {
-      if (!m.userData.selMat){ m.userData.selMat = m.userData.mat.clone(); m.userData.selMat.emissive = new THREE.Color(0x1971c2); m.userData.selMat.emissiveIntensity = .35; matCache.push(m.userData.selMat); }
-      const sm = m.userData.selMat; const b = m.userData.mat;
-      sm.opacity = b.opacity; sm.transparent = b.transparent; sm.depthWrite = b.depthWrite;
-      m.material = sm;
-    });
-  }
-  objects.forEach(x => x.edges.forEach(e => e.material = x === o ? selEdgeMat : edgeMat));
+  paint();
   const info = $('info');
   if (!o){ info.style.display = 'none'; return; }
   const b = new THREE.Box3().setFromObject(o.group), s = new THREE.Vector3(); b.getSize(s);
   info.style.display = 'block';
-  info.innerHTML = `<b>${o.label}</b><div class="kv" style="margin-top:4px">
-    <b>Definition</b><span>${o.def||'—'}</span>
+  if (o.board){
+    const t = o.board, same = boards.filter(x => x.no === t.no), sz = t.size.map(v => fmtLen(v).replace(/ \S+$/, ''));
+    info.innerHTML = `<span class="big">#${t.no}</span> <b>${esc(t.name)}</b><div class="kv" style="margin-top:4px">
+      <b>Kích thước</b><span>${sz.join(' × ')} ${unit}</span>
+      <b>Nằm trong</b><span>${esc(t.where) || '—'}</span>
+      <b>Tag</b><span>${t.main.layer === 'Layer0' ? 'Untagged' : esc(t.main.layer)}</span></div>
+      <div class="act">${focus ? '<button data-a="all">Hiện lại tất cả</button>' : '<button data-a="go">🔍 Chỉ rõ tấm này</button>'}
+      ${same.length > 1 ? `<span>Tấm ${same.indexOf(t)+1}/${same.length} cùng số</span><button data-a="prev">◀</button><button data-a="next">▶</button>` : ''}</div>`;
+    info.onclick = e => {
+      const a = e.target.dataset.a, n = same.length, i = same.indexOf(t); if (!a) return;
+      if (a === 'all'){ focusOn(null); fit(); } else focusOn(same[a === 'go' ? i : (i + (a === 'next' ? 1 : n-1)) % n]);
+    };
+    return;
+  }
+  info.onclick = null;
+  info.innerHTML = `<b>${esc(o.label)}</b><div class="kv" style="margin-top:4px">
+    <b>Definition</b><span>${esc(o.def)||'—'}</span>
     <b>Tag</b><span>${o.layer === 'Layer0' ? 'Untagged' : o.layer}</span>
     <b>Kích thước</b><span>${fmtLen(s.x)} × ${fmtLen(s.y)} × ${fmtLen(s.z)}</span>
     <b>Vị trí</b><span>${(o.pos||[]).map(v => fmtLen(v/1000)).join(', ')}</span></div>`;
@@ -563,10 +805,12 @@ function setView(name){
   fit();
 }
 function fit(target){
-  const box = target ? new THREE.Box3().setFromObject(target) : bbox.clone();
+  fitBox(target ? new THREE.Box3().setFromObject(target) : bbox.clone(), viewDir, 1);
+}
+function fitBox(box, viewDir, room){ // room = chừa rộng quanh hộp bao
   if (box.isEmpty()) return;
   const c = box.getCenter(new THREE.Vector3());
-  const r = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3);
+  const r = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3) * room;
   const vHalf = THREE.MathUtils.degToRad(perspCam.fov/2);
   const hHalf = Math.atan(Math.tan(vHalf) * perspCam.aspect);
   const dist = r / Math.sin(Math.min(vHalf, hHalf)) * 1.1;
@@ -606,7 +850,7 @@ function pick(ev){
   ndc.set(((ev.clientX-r.left)/r.width)*2-1, -((ev.clientY-r.top)/r.height)*2+1);
   ray.setFromCamera(ndc, camera);
   const meshes = [];
-  objects.forEach(o => o.group.visible && o.meshes.forEach(m => meshes.push(m)));
+  objects.forEach(o => o.group.visible && (!focus || o.board === focus) && o.meshes.forEach(m => meshes.push(m)));
   const hits = ray.intersectObjects(meshes, false);
   return hits[0] || null;
 }
@@ -716,6 +960,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   const moved = Math.hypot(e.clientX-downAt.x, e.clientY-downAt.y) > 4; downAt = null;
   if (moved || !objects.length) return;
   if (mode === 'select'){
+    if (focus) return; // đang chỉ rõ 1 tấm: bấm "Hiện lại tất cả" hoặc Esc để thoát
     const h = pick(e); select(h ? h.object.userData.obj : null);
   } else {
     const s = snapPoint(e); if (!s) return;
@@ -742,6 +987,15 @@ renderer.domElement.addEventListener('pointermove', e => {
 });
 
 /* ---------- UI wiring ---------- */
+if (matchMedia('(pointer:coarse)').matches) $('file').removeAttribute('accept'); // điện thoại không nhận ra đuôi .skp
+$('temNo').onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); findNo(e.target.value); if (matchMedia('(pointer:coarse)').matches) e.target.blur(); else e.target.select(); } };
+$('temNo').onfocus = e => e.target.select();
+$('bFind').onclick = () => findNo($('temNo').value);
+$('bScan').onclick = startScan;
+$('scanClose').onclick = stopScan;
+$('scanImg').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) scanImage(f); };
+$('bList').onclick = () => document.querySelector('aside').classList.toggle('open');
+document.addEventListener('visibilitychange', () => { if (document.hidden && camStream) stopScan(); });
 $('file').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
 const main = $('main');
 ['dragenter','dragover'].forEach(t => main.addEventListener(t, e => { e.preventDefault(); main.classList.add('drag'); }));
@@ -766,6 +1020,9 @@ $('bPng').onclick = () => {
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
+  if (/^\d$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey){ $('temNo').focus(); $('temNo').select(); return; } // gõ số / máy quét cầm tay: vào thẳng ô số tem
+  if (k === 'escape' && $('scan').style.display === 'flex') return stopScan();
+  if (k === 'escape' && focus && mode === 'select'){ focusOn(null); return; }
   if (k === 'f') fit(selected && e.shiftKey ? selected.group : undefined);
   else if (k === 'm') setMode(mode === 'measure' ? 'select' : 'measure');
   else if (k === 's') setMode('select');
