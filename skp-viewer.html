@@ -76,6 +76,12 @@
   #info .big{font-size:20px;font-weight:700;color:var(--accent)}
   #info .act{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
   #info .lv{display:flex;gap:6px;margin-top:8px;align-items:center}
+  #info .st{display:flex;gap:8px;align-items:baseline}
+  #info .st span{color:var(--muted);overflow-wrap:anywhere}
+  #info .wh{font-size:15px;font-weight:600;margin:2px 0;overflow-wrap:anywhere}
+  #info .no{color:var(--accent)}
+  #info .lv svg{display:block;margin:auto}
+  #info .lv button.tx{flex:1;font-size:inherit;min-width:0}
   #info .lv button{flex:none;min-width:44px;font-size:17px;line-height:1.1}
   #info .lv span{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   #scan{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);padding:12px}
@@ -351,7 +357,7 @@ function disposeModel(){
   matCache.forEach(m => { m.map?.dispose(); m.dispose(); });
   matCache.length = 0;
   objects = []; tags = new Map(); selected = null;
-  boards = []; focus = null; levels = []; level = 0; hiddenNos = new Set(); $('info').style.display = 'none';
+  boards = []; focus = null; levels = []; level = 0; asm = null; hiddenNos = new Set(); $('info').style.display = 'none';
   clearMeasures();
 }
 
@@ -464,7 +470,7 @@ async function openFile(file){
     setView('iso'); fit();
     setStatus(`Đã mở ${file.name} · ${objects.length} đối tượng · ${tris.toLocaleString()} tam giác · ${(t1-t0).toFixed(0)} ms`);
     tip(boards.length ? `${boards.length} tấm có tem: số ${noRange()}` : 'Tệp này chưa có tem ANT. Gán nhãn trong SketchUp rồi lưu lại để tìm theo số tem.');
-    window.__skp = { sc, parsed, objects, boards, findNo, scanImage, get focus(){ return focus; }, toScreen, get measures(){ return measures; } };
+    window.__skp = { sc, parsed, objects, boards, findNo, scanImage, get focus(){ return focus; }, get asm(){ return asm; }, toScreen, get measures(){ return measures; } };
   }catch(e){
     console.error(e);
     $('drop').style.display = 'flex';
@@ -498,7 +504,7 @@ function readLabels(parsed, sc, byKey){
   const prims = sc.glbPrimitives, same = (a, b) => a && b && a.every((v, i) => v === b[i]);
   const mul = (a, b) => { const o = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o.push(a[i*3]*b[j] + a[i*3+1]*b[3+j] + a[i*3+2]*b[6+j]); return o; };
   const part = m => m?.length === 16 ? [m[0],m[4],m[8],m[1],m[5],m[9],m[2],m[6],m[10]] : m?.length >= 9 ? m.slice(0, 9) : [1,0,0,0,1,0,0,0,1];
-  let i = 0;
+  let i = 0, count = 0;
   const hide = def => { // nhóm đang ẩn: chỉ nhớ số tem
     const l = labelOf(def); if (l) hiddenNos.add(l.no);
     (def?.instances || []).forEach(x => hide(get(x.refIdx)));
@@ -519,9 +525,12 @@ function readLabels(parsed, sc, byKey){
     kids.forEach((k, n) => {
       const d = list[n] && get(list[n].refIdx), l = labelOf(d);
       const nm = k.nameIsGenerated ? '' : k.name;
+      const at = list[n]?.attributeDictionaries?.ANT_Assembly || {}, turn = list[n] ? mul(rot, part(list[n].matrix)) : rot;
+      const me = { name: nm || groupName(k.definitionName), at, rot: turn, i: count++, board: !!l }; // i = thứ tự trong tệp
       let b = board;
-      if (l){ b = { no: l.no, name: l.name || nm || 'Tấm', where: names.join(' › '), objs: [], ups }; boards.push(b); }
-      walk(k, d, depth + 1, b, nm && !l ? [...names, nm] : names, list[n] ? mul(rot, part(list[n].matrix)) : rot, [...ups, { name: nm || groupName(k.definitionName) }]);
+      if (b && !l && at.no && !b.at.no) b.at = at;
+      if (l){ b = { no: l.no, name: l.name || nm || 'Tấm', where: names.join(' › '), objs: [], ups, at, node: me }; boards.push(b); }
+      walk(k, d, depth + 1, b, nm && !l ? [...names, nm] : names, turn, [...ups, me]);
     });
   };
   walk(sc.sceneHierarchy, parsed.root, 0, null, [], [1,0,0,0,1,0,0,0,1], []);
@@ -574,7 +583,7 @@ function levelsOf(b){
   const out = [{ name: 'Cả bản vẽ' }, { name: 'Chỉ tấm này', objs: new Set(b.objs) }];
   b.ups.slice().reverse().forEach((g, i) => {
     const objs = new Set(objects.filter(o => o.board === b || (o.ups?.includes(g) && shown(o))));
-    if (objs.size > out[out.length-1].objs.size) out.push({ name: g.name || `Nhóm cấp ${i+1}`, objs });
+    if (objs.size > out[out.length-1].objs.size) out.push({ name: g.name || `Nhóm cấp ${i+1}`, objs, g });
   });
   return out;
 }
@@ -587,6 +596,7 @@ function setLevel(n){
   fitBox(box, camera.position.clone().sub(controls.target).normalize(), 1);
 }
 function focusOn(b){
+  endAsm();
   focus = b; level = 0; levels = b ? levelsOf(b) : [];
   $('main').parentElement.querySelector('aside').classList.remove('open');
   applyVisibility();
@@ -604,6 +614,210 @@ function focusOn(b){
   camera.up.set(0, 0, 1);
   if (Math.abs(dir.z) > .98) dir.set(dir.x + .2, dir.y - .3, dir.z).normalize();
   fitBox(box, dir, 1.7);
+}
+
+/* ---------- thứ tự lắp (theo cách tính của ANT: nesting/assembly/assembly_steps.rb) ---------- */
+// Số thứ tự người dùng gán trong ANT nằm ở thuộc tính ANT_Assembly của tấm / group: no, seq, cum, mode, note, front.
+// Chưa gán thì xếp như "Gán theo nhóm": cụm lớn nhất, tấm rời theo tên, các cụm còn lại, rồi cánh / mặt hộc kéo / tấm trên
+let asm = null; // {steps,k,t,play,src}
+const FLY = 900, HOLD = 700; // mili giây: tấm bay vào, đứng lại trước bước kế
+const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replace(/đ/g, 'd');
+const RANK = [['tấm dưới','bottom','дно','dessous','unten'], ['tấm trái','left side','левая боковина','côté gauche','seite links'], ['tấm phải','right side','правая боковина','côté droit','seite rechts'],
+  ['tấm sau','back','задняя стенка','fond','hinten'], ['hậu','back panel','panneau de fond','rückwand'], ['tấm nóc','top panel','крышка','panneau de dessus','deckel'], ['giằng','rail','царга','traverse'],
+  ['tấm di động','loose shelf','съёмная полка','tablette mobile','loser boden'], ['đợt','shelf','полка','tablette','fachboden'], ['hk trái','drawer left','ящик левая','tiroir gauche','schublade links'],
+  ['hk phải','drawer right','ящик правая','tiroir droit','schublade rechts'], ['hk trước','drawer box front','ящик передняя','tiroir avant','schublade vorn'], ['hk sau','drawer back','ящик задняя','tiroir arrière','schublade hinten'],
+  ['hk dưới','drawer bottom','дно ящика','tiroir fond','schubladenboden'], ['cánh','door','дверь','porte','tür'], ['mặt hộc kéo','drawer front','фасад ящика','façade de tiroir','schubladenfront'], ['tấm trên','top','dessus','oben']]
+  .map(l => new RegExp(`(^|[^\\p{L}])(${l.map(fold).join('|')})(?!\\p{L})`, 'u'));
+const isBox = n => /(^|[^\p{L}])(hk|hoc keo|drawer|ящик|tiroir|schubkasten)(?!\p{L})/u.test(fold(n)); // tấm của hộc kéo
+const rankOf = n => { const f = fold(n), i = RANK.findIndex(r => r.test(f)); return i < 0 ? RANK.length : i; };
+// Tên tấm trong tên ghép ("Tấm Trái_1_Bàn"): đoạn đầu và đoạn cuối, đã bỏ dấu
+const partNames = n => { const l = String(n || '').toLowerCase().split(/_+|\s+[-–]\s*|\s*[-–]\s+/).map(x => x.trim()).filter(x => /\p{L}{2}/u.test(x) && !/^ghép/.test(x)); return [...new Set([l[0], l[l.length-1]])].filter(Boolean); };
+const isBack = n => partNames(n).map(fold).some(x => /(^|[^\p{L}])(tam sau|vach sau|van sau|hau|back|задняя)(?!\p{L})/u.test(x) && !/(^|[^\p{L}])(hk|hoc|ngan keo|drawer|chan|giang|rail|leg|ящик|царга|опора)(?!\p{L})/u.test(x));
+const isDoor = n => partNames(n).some(x => /^(tấm\s+)?(cánh|canh(?!\p{L})|(left |right )?doors?(?!\p{L})(?!\s*stop)|(левая |правая )?двер)/u.test(x));
+const isDrawer = n => partNames(n).some(x => /^(mặt\s*(hk|hộc|ngăn kéo)|mat\s*(hk|hoc|ngan keo)|drawer front|фасад ящика)/.test(x));
+const isLate = n => isDoor(n) || isDrawer(n) || partNames(n).some(x => /^(tam tren|mat ban|mat da|(table |counter)?top|столешница|plateau|arbeitsplatte)(?!\p{L})/u.test(fold(x)));
+const noOf = x => Math.max(0, Math.round(Number(x.at?.no)) || 0);
+
+// Hộp của các hình theo hệ trục F = [phải, sau, lên] (mặt trước = -sau), mét
+function boxIn(objs, F){
+  const b = [1e9,1e9,1e9,-1e9,-1e9,-1e9];
+  for (const o of objs) for (const m of o.meshes){
+    const a = m.geometry.attributes.position.array;
+    for (let q = 0; q < a.length; q += 3) for (let c = 0; c < 3; c++){
+      const v = a[q]*F[c].x - a[q+2]*F[c].y + a[q+1]*F[c].z; if (v < b[c]) b[c] = v; if (v > b[c+3]) b[c+3] = v;
+    }
+  }
+  return b;
+}
+const size = (b, i) => b[i+3] - b[i];
+// Cây cụm: {e, panels:[tấm], kids:[cụm]}. Group chỉ bọc 1 tấm = tấm; group chỉ bọc 1 group khác thì bỏ lớp bọc
+function treeOf(g){
+  const make = e => ({ e, at: e.at, panels: [], kids: [] }), root = make(g), at = new Map([[g, root]]);
+  for (const b of boards){
+    const i = b.ups.indexOf(g); if (i < 0 || !(b === focus || shown(b.main))) continue;
+    let n = root;
+    for (const u of b.ups.slice(i+1)){
+      if (u.board) break;
+      if (!at.has(u)){ const c = make(u); at.set(u, c); n.kids.push(c); }
+      n = at.get(u);
+    }
+    n.panels.push(b);
+  }
+  const tidy = n => {
+    const kids = n.kids; n.kids = [];
+    for (let c of kids){
+      tidy(c);
+      while (!c.panels.length && c.kids.length === 1) c = c.kids[0];
+      if (!c.kids.length && c.panels.length < 2) n.panels.push(...c.panels); else n.kids.push(c);
+    }
+  };
+  tidy(root);
+  if (!root.panels.length && root.kids.length === 1){ const k = root.kids[0]; root.panels = k.panels; root.kids = k.kids; root.at = { ...k.at, ...root.at }; }
+  return root;
+}
+const panelsIn = n => [...n.panels, ...n.kids.flatMap(panelsIn)];
+const nodesIn = n => [...n.kids.flatMap(nodesIn), n];
+const mains = x => x.main ? [x.main] : panelsIn(x).map(b => b.main);
+
+// Hệ trục của cụm: mặt trước người dùng chọn trong ANT, không có thì đối diện tấm hậu, rồi phía có cánh; không rõ thì theo cụm ngoài
+function frameOf(n, up){
+  const R = n.e.rot, ax = [0,1,2].map(c => new THREE.Vector3(R[c], R[3+c], R[6+c]).normalize());
+  if (Math.abs(ax[2].z) < .99){ if (up) return up; ax[0].set(1,0,0); ax[1].set(0,1,0); }
+  const z = new THREE.Vector3(0,0,1), dirs = [[1,-1],[0,1],[1,1],[0,-1]], A = [ax[0], ax[1], z];
+  let k = Number.isInteger(n.at?.front) && n.at.front >= 0 && n.at.front < 4 ? n.at.front : -1;
+  if (k < 0){
+    const ps = panelsIn(n), bb = boxIn(ps.map(b => b.main), A);
+    const vote = list => {
+      const sum = [0,0,0,0];
+      for (const p of list){
+        const b = boxIn([p.main], A), i = size(b,0) <= size(b,1) ? 0 : 1;
+        if (size(b,i) > .05 || size(b,2) < .1 || size(b,1-i) < .05) continue;
+        const s = b[i] - bb[i] <= bb[i+3] - b[i+3] ? -1 : 1;
+        sum[dirs.findIndex(d => d[0] === i && d[1] === s)] += size(b,2) * size(b,1-i);
+      }
+      const a = [...sum].sort((p, q) => q - p);
+      return a[0] > 0 && a[0] > a[1]*1.3 ? sum.indexOf(a[0]) : -1;
+    };
+    const back = vote(ps.filter(p => isBack(p.name)));
+    k = back >= 0 ? (back+2) % 4 : vote(ps.filter(p => isDoor(p.name) && !isDrawer(p.name)));
+    if (k < 0) k = vote(ps.filter(p => isDrawer(p.name)));
+    if (k < 0){ if (up) return up; k = 0; }
+  }
+  const y = A[dirs[k][0]].clone().multiplyScalar(-dirs[k][1]);
+  return [new THREE.Vector3().crossVectors(y, z), y, z];
+}
+// Hướng đi vào chỗ: [trục, phía]
+function dirOf(x, bx, bb, old){
+  if (!x.main){ // cụm: nằm lọt trong phần đã lắp thì đẩy từ mặt trước vào, nằm cạnh / nằm trên thì vào từ phía đó
+    if (!old) return [1,-1];
+    const d = [0,2].flatMap(i => [[bx[i+3]-old[i+3], i, 1], [old[i]-bx[i], i, -1]].map(v => [v[0]/Math.max(size(bx,i), .001), v[1], v[2]])).sort((p, q) => q[0]-p[0])[0];
+    return d[0] > .4 ? [d[1], d[2]] : [1,-1];
+  }
+  const i = [0,1,2].sort((p, q) => size(bx,p) - size(bx,q))[0], len = size(bb,i), r = len > .001 ? ((bx[i]+bx[i+3])/2 - bb[i]) / len : .5;
+  return r < .15 ? [i,-1] : r > .85 ? [i,1] : [1,-1];
+}
+function buildSteps(g){
+  const root = treeOf(g), nodes = nodesIn(root), all = panelsIn(root);
+  const set = all.some(noOf) || nodes.some(n => n !== root && noOf(n));
+  const cum = nodes.some(n => n.at?.cum) || (focus.ups || []).some(u => u.at?.cum);
+  const frames = new Map(), units = [];
+  const frame = (n, up) => { const F = frameOf(n, up); frames.set(n, F); n.kids.forEach(k => frame(k, F)); }; frame(root, null);
+  const key = n => [Number(n.at?.seq) || 1e6, n.e.i], less = (a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1];
+  // Gán số không chia cụm: cả module 1 dãy số. Nhiều module, module nào cũng có số 1 = mỗi module 1 dãy riêng
+  const apart = n => !n.panels.length && n.kids.filter(k => panelsIn(k).some(b => noOf(b) === 1)).length > 1;
+  const visit = n => {
+    const flat = set && !cum && !apart(n);
+    if (!flat){
+      const left = n.kids.filter(k => k.at?.mode !== 'whole').sort(less);
+      left.forEach(visit);
+    }
+    const F = frames.get(n), items = flat ? panelsIn(n) : [...n.panels, ...n.kids];
+    const bx = new Map(items.map(x => [x, boxIn(mains(x), F)])), vol = x => [0,1,2].reduce((v, i) => v * size(bx.get(x), i), 1);
+    const kids = items.filter(x => !x.main).sort(less), base = kids.some(k => k.at?.seq) ? null : kids.filter(k => !panelsIn(k).every(b => isBox(b.name))).sort((a, b) => vol(b) - vol(a))[0];
+    const ps = items.filter(x => x.main).sort((a, b) => rankOf(a.name) - rankOf(b.name) || [2,0,1].map(i => Math.round((bx.get(a)[i] - bx.get(b)[i])*1000)).find(v => v) || 0);
+    const late = kids.length || flat ? ps.filter(p => isLate(p.name)) : [];
+    const order = [...(base ? [base] : []), ...ps.filter(p => !late.includes(p)), ...kids.filter(k => k !== base), ...late];
+    const nums = [...new Set(order.map(noOf).filter(Boolean))].sort((a, b) => a - b);
+    const rows = [...nums.map(v => order.filter(x => noOf(x) === v)), ...order.filter(x => !noOf(x)).map(x => [x])]; // trùng số = cùng 1 bước
+    units.push({ n, F, bx, rows });
+  };
+  visit(root);
+  const steps = [], objsOf = x => x.main ? x.ups2 : objects.filter(o => o.ups?.includes(x.e) && (shown(o) || o.board === focus));
+  for (const b of all) b.ups2 = objects.filter(o => o.board === b || o.ups?.includes(b.node) && shown(o)); // tấm kèm mọi hình nằm trong nó
+  for (const u of units){
+    const whole = new Set(u.n === root ? objects.filter(o => o.ups?.includes(g) && shown(o)) : objsOf(u.n)); u.rows.flat().forEach(x => objsOf(x).forEach(o => whole.add(o)));
+    const bb = boxIn(u.rows.flat().flatMap(mains), u.F), far = Math.max(size(bb,0), size(bb,1), size(bb,2)) * .5, vis = new Set();
+    const name = u.n === root ? levels[level].name : u.n.e.name || (panelsIn(u.n).every(b => isBox(b.name)) ? 'Hộc kéo' : 'Cụm');
+    let old = null;
+    for (const row of u.rows){
+      const fly = new Map();
+      for (const x of row){
+        const b = u.bx.get(x), [i, s] = dirOf(x, b, bb, old), v = u.F[i].clone().multiplyScalar(s*far);
+        for (const o of objsOf(x)){ vis.add(o); fly.set(o, v); }
+      }
+      for (const x of row){ const b = u.bx.get(x); old = old ? old.map((v, i) => i < 3 ? Math.min(v, b[i]) : Math.max(v, b[i])) : b.slice(); }
+      steps.push({ u, name, whole, fly, vis: new Set(vis), items: row, note: [...new Set(row.map(x => String(x.at?.note || '')).filter(Boolean))].join(' · ') });
+    }
+    const more = objects.filter(o => whole.has(o) && !vis.has(o)).length;
+    steps.push({ u, name, whole, fly: new Map(), vis: whole, items: [], done: true, note: [String(u.n.at?.note || ''), more ? `Hiện thêm ${more} đối tượng không có tem` : ''].filter(Boolean).join(' · ') });
+  }
+  const miss = units.some(u => u.rows.flat().some(x => !noOf(x)));
+  return { steps, src: !set ? 'Thứ tự gợi ý (chưa gán trong ANT)' : miss ? 'Theo số đã gán trong ANT, phần chưa gán xếp theo gợi ý' : 'Theo thứ tự đã gán trong ANT' };
+}
+const canAsm = () => level > 1 && !!levels[level].g && boards.filter(b => b.ups.includes(levels[level].g) && (b === focus || shown(b.main))).length > 1;
+function startAsm(){
+  if (!canAsm()) return;
+  const { steps, src } = buildSteps(levels[level].g);
+  asm = { steps, src, k: -1, t: 0, play: true };
+  const F = steps[steps.length-1].u.F; // nhìn từ phía trước, chếch phải, hơi cao
+  goStep(0, true, F[1].clone().multiplyScalar(-1).addScaledVector(F[0], .65).addScaledVector(F[2], .55).normalize());
+}
+function placeAsm(){ // đặt hình của bước đang chạy theo thời gian; hình gốc dùng trục y hướng lên
+  const s = asm.steps[asm.k], q = Math.min(1, asm.t / FLY), r = (1-q)**3;
+  s.fly.forEach((v, o) => o.group.position.set(v.x*r, v.z*r, -v.y*r));
+}
+const landAll = () => objects.forEach(o => o.group.position.set(0, 0, 0));
+function goStep(k, play, dir){
+  if (!asm || k < 0 || k >= asm.steps.length) return;
+  const was = asm.steps[asm.k]; landAll();
+  asm.k = k; asm.t = 0; asm.play = play;
+  const s = asm.steps[k];
+  applyVisibility(); select(focus.main);
+  if (dir || was?.u !== s.u){ const box = new THREE.Box3(); s.whole.forEach(o => box.expandByObject(o.group)); fitBox(box, dir || camera.position.clone().sub(controls.target).normalize(), 1.15); }
+  else padView();
+  placeAsm();
+}
+function endAsm(back){ if (!asm) return; asm = null; landAll(); if (back) setLevel(level); }
+function tickAsm(ms){
+  const end = asm.steps[asm.k].fly.size ? FLY : 0;
+  if (asm.t >= end && !asm.play) return;
+  asm.t += ms; if (end) placeAsm();
+  if (asm.play && asm.t >= end + HOLD*(end ? 1 : 2)){
+    if (asm.k < asm.steps.length-1) goStep(asm.k+1, true); else { asm.play = false; select(focus.main); }
+  }
+}
+const ICON = { prev:'M6 5h2v14H6zM20 5v14L9 12z', next:'M16 5h2v14h-2zM4 5v14l11-7z', play:'M6 4v16l14-8z', pause:'M6 5h4v14H6zM14 5h4v14h-4z' };
+const icon = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="${ICON[n]}"/></svg>`;
+function asmPanel(){
+  const { steps, k, play, src } = asm, s = steps[k], mine = steps.findIndex(x => x.items.includes(focus)), end = k === steps.length-1;
+  const what = s.done ? `Hoàn thành: ${esc(s.name)}` : s.items.map(x => x.main ? `${esc(x.name)} <b class="no">#${x.no}</b>` : `Cụm ${esc(steps.find(y => y.u.n === x)?.name || x.e.name)}`).join(', ');
+  $('info').innerHTML = `<div class="st"><b>Bước ${k+1}/${steps.length}</b><span>${esc(s.name)}</span></div><div class="wh">${what}</div>
+    ${s.note ? `<div>${esc(s.note)}</div>` : ''}<div class="hint">${src}</div>
+    <div class="lv"><button data-a="asPrev" title="Bước trước" aria-label="Bước trước" ${k ? '' : 'disabled'}>${icon('prev')}</button>
+    <button data-a="asPlay" title="${play ? 'Dừng' : 'Chạy'}" aria-label="${play ? 'Dừng' : 'Chạy'}">${icon(play ? 'pause' : 'play')}</button>
+    <button data-a="asNext" title="Bước kế" aria-label="Bước kế" ${end ? 'disabled' : ''}>${icon('next')}</button>
+    <button data-a="asMine" class="tx" ${mine < 0 || mine === k ? 'disabled' : ''}>Tới tấm #${focus.no}</button>
+    <button data-a="asEnd" title="Thoát thứ tự lắp" aria-label="Thoát thứ tự lắp">✕</button></div>`;
+  $('info').onclick = e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a || !asm) return;
+    if (a === 'asPrev') goStep(asm.k-1, false);
+    else if (a === 'asNext') goStep(asm.k+1, false);
+    else if (a === 'asMine') goStep(mine, false);
+    else if (a === 'asEnd') endAsm(true);
+    else if (asm.play){ asm.play = false; asmPanel(); }
+    else if (asm.k === asm.steps.length-1) goStep(0, true);
+    else { asm.play = true; asmPanel(); }
+  };
 }
 
 /* ---------- quét mã QR ---------- */
@@ -752,6 +966,7 @@ document.querySelectorAll('aside .sec').forEach(sec => {
 });
 
 function applyVisibility(){
+  if (asm){ const v = asm.steps[asm.k].vis; for (const o of objects) o.group.visible = v.has(o); return; }
   const only = focus && levels[level]?.objs;
   for (const o of objects) o.group.visible = (focus && o.board === focus) || (shown(o) && (!only || only.has(o)));
 }
@@ -769,9 +984,9 @@ function applyStyle(){
 // tô đối tượng đang chọn / tấm đang chỉ rõ; khi chỉ rõ 1 tấm thì phần còn lại chỉ còn mờ mờ
 function paint(){
   for (const o of objects){
-    const hot = focus ? o.board === focus : o === selected, ghost = focus && !hot;
+    const hot = asm ? asm.steps[asm.k].fly.has(o) : focus ? o.board === focus : o === selected, ghost = focus && !asm && !hot;
     for (const m of o.meshes){
-      m.visible = style !== 'wire' || !!(focus && hot);
+      m.visible = style !== 'wire' || !!(focus && hot) || !!asm;
       m.renderOrder = focus && hot ? 5 : 0; // vẽ sau phần mờ: tấm khuất bên trong vẫn rõ màu
       if (ghost){ m.material = ghostMat; continue; }
       if (!hot){ m.material = style === 'mono' ? monoMat : m.userData.mat; continue; }
@@ -799,6 +1014,7 @@ function select(o){
   if (!o){ info.style.display = 'none'; return; }
   const b = new THREE.Box3().setFromObject(o.group), s = new THREE.Vector3(); b.getSize(s);
   info.style.display = 'block';
+  if (asm) return asmPanel();
   if (o.board){
     const t = o.board, same = boards.filter(x => x.no === t.no), sz = t.size.map(v => fmtLen(v).replace(/ \S+$/, ''));
     info.innerHTML = `<span class="big">#${t.no}</span> <b>${esc(t.name)}</b><div class="kv" style="margin-top:4px">
@@ -807,10 +1023,11 @@ function select(o){
       <b>Tag</b><span>${t.main.layer === 'Layer0' ? 'Untagged' : esc(t.main.layer)}</span></div>
       <div class="act">${focus ? '<button data-a="all">Hiện lại tất cả</button>' : '<button data-a="go">🔍 Chỉ rõ tấm này</button>'}
       ${same.length > 1 ? `<button data-a="next" title="Sang tấm kế có cùng số tem">Tấm cùng số ${same.indexOf(t)+1}/${same.length}</button>` : ''}</div>
-      ${focus ? `<div class="lv"><button data-a="lvPrev" title="Lùi lại" aria-label="Lùi lại" ${level ? '' : 'disabled'}>←</button><span><b>${esc(levels[level].name)}</b> (${level+1}/${levels.length})</span><button data-a="lvNext" title="Chỉ tấm này, rồi từng group chứa tấm" aria-label="Mức kế" ${level < levels.length-1 ? '' : 'disabled'}>→</button></div>` : ''}`;
+      ${focus ? `<div class="lv"><button data-a="lvPrev" title="Lùi lại" aria-label="Lùi lại" ${level ? '' : 'disabled'}>←</button><span><b>${esc(levels[level].name)}</b> (${level+1}/${levels.length})</span><button data-a="lvNext" title="Chỉ tấm này, rồi từng group chứa tấm" aria-label="Mức kế" ${level < levels.length-1 ? '' : 'disabled'}>→</button></div>` : ''}
+      ${canAsm() ? '<div class="act"><button data-a="asm" title="Xem từng tấm lắp vào group này">▶ Thứ tự lắp</button></div>' : ''}`;
     info.onclick = e => {
       const a = e.target.dataset.a, n = same.length, i = same.indexOf(t); if (!a) return;
-      if (a === 'all'){ focusOn(null); fit(); } else if (a === 'lvPrev') setLevel(level-1); else if (a === 'lvNext') setLevel(level+1); else focusOn(same[a === 'go' ? i : (i+1) % n]);
+      if (a === 'all'){ focusOn(null); fit(); } else if (a === 'asm') startAsm(); else if (a === 'lvPrev') setLevel(level-1); else if (a === 'lvNext') setLevel(level+1); else focusOn(same[a === 'go' ? i : (i+1) % n]);
     };
     return;
   }
@@ -1060,6 +1277,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (/^\d$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey){ $('temNo').focus(); $('temNo').select(); return; } // gõ số / máy quét cầm tay: vào thẳng ô số tem
   if (k === 'escape' && $('scan').style.display === 'flex') return stopScan();
+  if (k === 'escape' && asm && mode === 'select'){ endAsm(true); return; }
   if (k === 'escape' && focus && mode === 'select'){ focusOn(null); return; }
   if (k === 'f') fit(selected && e.shiftKey ? selected.group : undefined);
   else if (k === 'm') setMode(mode === 'measure' ? 'select' : 'measure');
@@ -1071,8 +1289,11 @@ addEventListener('keydown', e => {
 
 /* ---------- render loop ---------- */
 const tmp = new THREE.Vector3();
-function frame(){
+let lastT = 0;
+function frame(now = 0){
   requestAnimationFrame(frame);
+  if (asm) tickAsm(Math.min(100, now - lastT));
+  lastT = now;
   controls.update();
   // light follows camera
   sun.position.copy(camera.position).add(tmp.set(0,0,1).multiplyScalar(camera.position.distanceTo(controls.target)*.5));
