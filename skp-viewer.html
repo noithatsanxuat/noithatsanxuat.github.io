@@ -61,7 +61,8 @@
   #snap{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border:2px solid var(--accent);border-radius:2px;pointer-events:none;display:none}
   #snap.v{background:var(--accent)}
   #drop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;color:var(--muted)}
-  #drop .box{border:2px dashed var(--line);border-radius:14px;padding:40px 60px;background:var(--panel)}
+  #drop .box{border:2px dashed var(--line);border-radius:14px;padding:40px 60px;background:var(--panel);cursor:pointer}
+  #drop .box:hover,#drop .box:focus-visible{border-color:var(--accent);outline:none}
   #drop .big{font-size:18px;color:var(--ink);font-weight:600}
   main.drag #drop{display:flex!important;background:rgba(217,72,15,.08)}
   main.drag #drop .box{border-color:var(--accent)}
@@ -111,7 +112,7 @@
 <div id="app">
   <header>
     <h1>SKP <span>Viewer</span></h1>
-    <label class="btn">📂 Mở file .skp<input id="file" type="file" accept=".skp" hidden></label>
+    <label class="btn">📂 Mở file<input id="file" type="file" accept=".skp,.osk3d" hidden></label>
     <div id="tem">
       <input id="temNo" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Số tem" title="Gõ số tem nhãn ANT rồi Enter. Máy quét cầm tay: quét luôn, không cần bấm vào ô">
       <button id="bFind" title="Tìm và zoom tới tấm có số tem này">🔍 Tìm</button>
@@ -182,10 +183,10 @@
     <div id="snap"></div>
     <div id="info"></div>
     <div id="tip"></div>
-    <div id="drop"><div class="box">
-      <div class="big">Kéo thả file .skp vào đây</div>
-      <div>hoặc bấm “📂 Mở file .skp”</div>
-      <div class="hint" style="margin-top:10px">Đọc trực tiếp trong trình duyệt – file không được tải lên đâu cả.<br>Hỗ trợ SketchUp 2021 → 2026.</div>
+    <div id="drop"><div class="box" id="dropBox" role="button" tabindex="0" title="Bấm để chọn file">
+      <div class="big">Bấm vào đây để mở file .skp hoặc .osk3d</div>
+      <div>hoặc kéo thả file vào khung này</div>
+      <div class="hint" style="margin-top:10px">Đọc trực tiếp trong trình duyệt – file không được tải lên đâu cả.<br>Hỗ trợ SketchUp 2021 → 2026 và ModraUp.</div>
       <div id="err"></div>
     </div></div>
     <div id="status">Sẵn sàng</div>
@@ -361,18 +362,29 @@ function disposeModel(){
   clearMeasures();
 }
 
-function makeTextures(list){
+function makeTextures(list, up){ // up: tọa độ ảnh tính từ mép dưới lên (tệp .skp); .osk3d đã đổi sẵn từ trên xuống
   return (list||[]).map(t => {
     try{
       const blob = new Blob([t.data], { type: t.mimeType || 'image/png' });
       const url = URL.createObjectURL(blob);
-      const tex = new THREE.TextureLoader().load(url, () => URL.revokeObjectURL(url));
+      const tex = new THREE.TextureLoader().load(url, () => { URL.revokeObjectURL(url); tex.userData.wait.splice(0).forEach(f => f()); });
+      tex.userData.wait = []; // vật liệu chờ ảnh: chưa có ảnh thì hiện màu trung bình
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.flipY = false;
+      tex.flipY = !!up;
       return tex;
     }catch(e){ return null; }
   });
+}
+function imageColor(tex){ // màu trung bình của ảnh
+  if (tex.userData.avg) return tex.userData.avg;
+  try{
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const x = c.getContext('2d'); x.drawImage(tex.image, 0, 0, 32, 32);
+    const d = x.getImageData(0, 0, 32, 32).data, s = [0, 0, 0]; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i+3] > 127){ s[0] += d[i]; s[1] += d[i+1]; s[2] += d[i+2]; n++; }
+    return n ? tex.userData.avg = new THREE.Color().setRGB(...s.map(v => v / n / 255), THREE.SRGBColorSpace) : null;
+  }catch(e){ return null; }
 }
 function makeMaterials(gltfMats, textures){
   return gltfMats.map(gm => {
@@ -389,8 +401,15 @@ function makeMaterials(gltfMats, textures){
       polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
     });
     if (p.baseColorTexture && textures[p.baseColorTexture.index]){
-      m.map = textures[p.baseColorTexture.index];
-      if (gm.alphaMode === 'MASK') m.alphaTest = 0.5;
+      const tex = textures[p.baseColorTexture.index], avg = m.color.clone();
+      m.userData.sw = '#' + avg.getHexString(THREE.SRGBColorSpace);
+      tex.userData.wait.push(() => { // màu của vật liệu có ảnh chỉ là màu trung bình: ảnh hiện nguyên màu. Vật liệu nhuộm màu: kéo ảnh về màu đó
+        m.map = tex; m.color.set(0xffffff);
+        if (gm.alphaMode === 'MASK') m.alphaTest = 0.5;
+        const own = gm.extras?.sketchup?.colorized && imageColor(tex);
+        if (own) m.color.setRGB(...['r', 'g', 'b'].map(c => Math.min(4, avg[c] / Math.max(own[c], .004))));
+        m.needsUpdate = true;
+      });
     }
     m.userData.baseOpacity = f[3];
     matCache.push(m);
@@ -398,22 +417,234 @@ function makeMaterials(gltfMats, textures){
   });
 }
 
+/* ---------- tệp .osk3d của ModraUp ----------
+   "OSK3D <kiểu>\n" rồi các khối nén zlib [cỡ thật, cỡ nén, dữ liệu]. Giải nén ra văn bản từng dòng, chuỗi ghi "độ dài\nnội dung\n", đơn vị inch.
+   Các phần: MAT vật liệu, LAY layer, STY màu mặt, D các group / component, R bản vẽ. Mỗi group: V đỉnh, E cạnh, F mặt, H lỗ trên từng mặt, G / I group con.
+   Trả về cùng dạng với thư viện OpenSKP để phần còn lại của trang dùng chung. Đã thử với kiểu 40. */
+const isOsk = b => b.length > 9 && String.fromCharCode(...b.slice(0, 6)) === 'OSK3D ';
+async function readOsk(buf){
+  const nl = buf.indexOf(10), kind = parseInt(new TextDecoder().decode(buf.slice(6, nl)), 10) || 0;
+  try{ return oskScene(oskParse(await oskInflate(buf, nl + 1)), kind); }
+  catch(e){
+    console.error('OSK3D', kind, e);
+    throw new Error(`Trang này chưa đọc được tệp ModraUp này (kiểu ${kind}). Hãy mở bản .skp lưu kèm (ANT trong ModraUp: File gần đây, ô tự lưu kèm .skp).`);
+  }
+}
+async function oskInflate(buf, at){
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), parts = [];
+  let total = 0;
+  while (at + 8 <= buf.length){
+    const n = dv.getUint32(at, true), m = dv.getUint32(at + 4, true);
+    if (!m) break;
+    const st = new Blob([buf.subarray(at + 8, at + 8 + m)]).stream().pipeThrough(new DecompressionStream('deflate'));
+    const p = new Uint8Array(await new Response(st).arrayBuffer());
+    if (p.length !== n) throw new Error('khối nén sai cỡ');
+    parts.push(p); total += n; at += 8 + m;
+  }
+  const out = new Uint8Array(total); let o = 0;
+  for (const p of parts){ out.set(p, o); o += p.length; }
+  return out;
+}
+function oskParse(b){
+  const td = new TextDecoder(), NONE = 4294967295;
+  let i = 0;
+  const line = () => { const j = b.indexOf(10, i); if (j < 0) throw new Error('hết tệp giữa chừng'); const s = td.decode(b.subarray(i, j)); i = j + 1; return s; };
+  const bad = w => { throw new Error(`${w} (byte ${i})`); };
+  const int = () => { const s = line(); if (!/^-?\d+$/.test(s)) bad(`chờ số, gặp "${s.slice(0, 40)}"`); return +s; };
+  const nums = () => line().split(' ').map(Number);
+  const str = () => { const n = int(), s = td.decode(b.subarray(i, i + n)); i += n; if (n < 0 || b[i] !== 10) bad('chuỗi sai độ dài'); i++; return s; };
+  const rep = (n, f) => { const a = []; for (let k = 0; k < n; k++) a.push(f(k)); return a; };
+  const val = () => {
+    const t = int();
+    if (t === 0) return null;
+    if (t === 1) return line() !== '0';
+    if (t === 5) return str();
+    if (t === 7) return rep(int(), val);
+    if (t > 7 || t < 0) bad('kiểu thuộc tính ' + t);
+    const s = line(), n = Number(s); return s !== '' && isFinite(n) ? n : s;
+  };
+  const attrs = () => { const o = {}; for (let n = int(); n > 0; n--){ const d = o[str()] = {}; for (let k = int(); k > 0; k--){ const key = str(); d[key] = val(); } } return o; };
+  // Dòng bắt đầu bằng 1 trong các chữ, kể từ chỗ đang đọc
+  const seek = re => { while (i < b.length){ const at = i, s = line(); if (re.test(s)){ i = at; return true; } } return false; };
+  const count = tag => { const p = line().split(' '); if (p[0] !== tag) bad(`chờ ${tag}, gặp "${p.join(' ').slice(0, 40)}"`); return +(p[1] || 0); };
+
+  const mats = [], layers = []; let face = [1, 1, 1, .643, .698, .733];
+  line(); // đơn vị hiển thị
+  let at = i;
+  if (/^MAT \d/.test(line())){
+    i = at;
+    rep(count('MAT'), () => {
+      const m = { name: str() }, c = nums(); // r g b độ-đục nhuộm-màu có-ảnh kiểu-nhuộm
+      m.rgba = c.slice(0, 4); m.colorized = !!c[4];
+      if (c[5]){
+        m.file = str(); const [w, h, n] = nums();
+        m.size = [w, h]; m.data = b.slice(i, i + n); i += n;
+        if (b[i] === 10) i++;
+      }
+      if (!/^H /.test(line())) bad('vật liệu ' + m.name);
+      mats.push(m);
+    });
+  } else i = at;
+  if (!seek(/^LAY \d/)) bad('không có LAY');
+  rep(count('LAY'), () => { const name = str(), c = nums(); str(); line(); layers.push({ name, hidden: !!c[3] }); });
+  if (seek(/^STY /)) face = line().split(' ').slice(1).map(Number);
+  if (!seek(/^D \d+$/)) bad('không có D');
+
+  const ents = d => {
+    d.V = rep(count('V'), nums);
+    d.E = rep(count('E'), () => { const e = nums(); attrs(); return e; }); // đỉnh, đỉnh, ẩn, ?, đổ bóng, nhận bóng, mềm, mượt
+    d.F = rep(count('F'), () => {
+      const loop = nums(), h = nums();
+      if (loop[0] !== loop.length - 1) bad('vòng mặt');
+      const uv = () => { const u = nums(); return u[0] ? u.slice(1) : null; };
+      const f = { loop: loop.slice(1), mat: h[0], back: h[1], layer: h[2], hidden: !!h[3], uv: uv(), uvBack: uv(), holes: [] };
+      line(); line(); attrs();
+      return f;
+    });
+    count('H');
+    for (const f of d.F) f.holes = rep(int(), () => { const l = nums(); if (l[0] !== l.length - 1) bad('vòng lỗ'); return l.slice(1); });
+    const inst = () => {
+      const m = nums(), h = nums();
+      if (m.length !== 17) bad('vị trí group');
+      return { refIdx: m[0], matrix: m.slice(1), mat: h[0], layer: h[1], hidden: !!h[2], name: str(), guid: str(), attributeDictionaries: attrs() };
+    };
+    d.instances = [...rep(count('G'), inst), ...rep(count('I'), inst)];
+    // Cung tròn, kích thước, chữ, đường gióng, mặt cắt: không vẽ, bỏ qua tới phần kế
+    const rest = ['C', 'L', 'J', 'K', 'S', 'T', 'B'];
+    rest.forEach((t, k) => { if (count(t) && rest[k + 1] && !seek(new RegExp(`^${rest[k + 1]} \\d+$`))) bad('sau phần ' + t); });
+    return d;
+  };
+  const defs = rep(count('D'), k => {
+    const d = { id: k, name: str(), isGroup: line() === '1' };
+    if (!seek(/^V \d+$/)) bad('group ' + d.name);
+    return ents(d);
+  });
+  if (line() !== 'R') bad('không có R');
+  const root = ents({ id: -1, name: 'ROOT_MODEL' });
+  return { mats, layers, face, defs, root, NONE };
+}
+function oskScene({ mats, layers, face, defs, root, NONE }, kind){
+  const textures = [], gltf = [], glbPrimitives = [], meshIndex = {};
+  const sniff = d => d[0] === 0xff ? 'image/jpeg' : d[0] === 0x89 ? 'image/png' : d[0] === 0x42 ? 'image/bmp' : d[0] === 0x52 ? 'image/webp' : 'image/png';
+  const same = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
+  for (const m of mats) if (m.data){ // cùng 1 ảnh dùng cho nhiều vật liệu: chỉ giữ 1 bản
+    m.tex = textures.findIndex(t => same(t.data, m.data));
+    if (m.tex < 0) m.tex = textures.push({ data: m.data, mimeType: sniff(m.data), filename: m.file }) - 1;
+  }
+  const seen = new Map();
+  const matOf = (k, side) => { // side 0 = hai mặt, 1 = mặt trước, 2 = mặt sau
+    const key = k + '|' + side;
+    if (!seen.has(key)){
+      const m = mats[k], c = m ? m.rgba : side === 2 ? [...face.slice(3, 6), 1] : [...face.slice(0, 3), 1];
+      const g = { name: m?.name, doubleSided: side === 0, pbrMetallicRoughness: { baseColorFactor: c } };
+      if (m?.data){ g.pbrMetallicRoughness.baseColorTexture = { index: m.tex }; g.alphaMode = 'MASK'; if (m.colorized) g.extras = { sketchup: { colorized: true } }; }
+      seen.set(key, gltf.push(g) - 1);
+    }
+    return seen.get(key);
+  };
+  const layerName = k => k === NONE ? '' : layers[k]?.name || '';
+
+  // Hình của 1 group theo tọa độ riêng, tính 1 lần cho mọi bản sao
+  const shape = d => d.shape ||= d.F.filter(f => !f.hidden).map(f => {
+    const P = k => d.V[k], n = [0, 0, 0];
+    f.loop.forEach((k, q) => { const a = P(k), c = P(f.loop[(q + 1) % f.loop.length]); // Newell
+      n[0] += (a[1]-c[1])*(a[2]+c[2]); n[1] += (a[2]-c[2])*(a[0]+c[0]); n[2] += (a[0]-c[0])*(a[1]+c[1]); });
+    const len = Math.hypot(...n) || 1; n.forEach((v, q) => n[q] = v / len);
+    // Trục ảnh vân mặc định của SketchUp
+    const ax = Math.hypot(n[0], n[1]) < 1e-3 ? [n[2] < 0 ? -1 : 1, 0, 0] : [-n[1] / Math.hypot(n[0], n[1]), n[0] / Math.hypot(n[0], n[1]), 0];
+    const ay = [n[1]*ax[2]-n[2]*ax[1], n[2]*ax[0]-n[0]*ax[2], n[0]*ax[1]-n[1]*ax[0]];
+    const flat = l => l.map(k => new THREE.Vector2(P(k)[0]*ax[0]+P(k)[1]*ax[1]+P(k)[2]*ax[2], P(k)[0]*ay[0]+P(k)[1]*ay[1]+P(k)[2]*ay[2]));
+    const rings = [f.loop, ...f.holes].filter(l => l.length > 2), ids = rings.flat(), p2 = rings.map(flat), all = p2.flat();
+    const tri = rings.length ? THREE.ShapeUtils.triangulateShape(p2[0], p2.slice(1)).filter(t => t.every(k => k < all.length)) : [];
+    tri.forEach(t => { const [a, c, e] = t.map(k => all[k]); if ((c.x-a.x)*(e.y-a.y) - (c.y-a.y)*(e.x-a.x) < 0) t.reverse(); });
+    return { f, n, ids, all, tri };
+  });
+  // Cạnh mượt: các mặt hai bên dùng chung pháp tuyến ở đỉnh
+  const normals = d => {
+    if (d.smooth) return d.smooth;
+    const S = shape(d), up = S.map((_, k) => k), root = k => up[k] === k ? k : up[k] = root(up[k]);
+    const ek = (a, c) => a < c ? a + '_' + c : c + '_' + a, soft = new Set(d.E.filter(e => e[7]).map(e => ek(e[0], e[1])));
+    if (soft.size){
+      const by = {};
+      S.forEach((s, k) => [s.f.loop, ...s.f.holes].forEach(l => l.forEach((v, q) => { const key = ek(v, l[(q + 1) % l.length]); if (soft.has(key)){ if (key in by) up[root(k)] = root(by[key]); else by[key] = k; } })));
+    }
+    const sum = {};
+    S.forEach((s, k) => new Set(s.ids).forEach(v => { const o = sum[root(k) + '_' + v] ||= [0, 0, 0]; s.n.forEach((x, q) => o[q] += x); }));
+    return d.smooth = S.map((s, k) => s.ids.map(v => { const o = sum[root(k) + '_' + v], l = Math.hypot(...o); return l > 1e-6 ? o.map(x => x / l) : s.n; }));
+  };
+
+  const I4 = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], K = .0254;
+  const mul = (a, b) => { const o = []; for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o.push(a[r*4]*b[c] + a[r*4+1]*b[4+c] + a[r*4+2]*b[8+c] + a[r*4+3]*b[12+c]); return o; }; // hàng = trục, như SketchUp
+  const emit = (d, M, mat, info) => {
+    if (!d.F.length) return;
+    const S = shape(d), N = normals(d), out = new Map();
+    const det = M[0]*(M[5]*M[10]-M[6]*M[9]) - M[1]*(M[4]*M[10]-M[6]*M[8]) + M[2]*(M[4]*M[9]-M[5]*M[8]), flip = det < 0;
+    const cof = [M[5]*M[10]-M[6]*M[9], M[6]*M[8]-M[4]*M[10], M[4]*M[9]-M[5]*M[8], M[2]*M[9]-M[1]*M[10], M[0]*M[10]-M[2]*M[8], M[1]*M[8]-M[0]*M[9], M[1]*M[6]-M[2]*M[5], M[2]*M[4]-M[0]*M[6], M[0]*M[5]-M[1]*M[4]];
+    const put = (s, nn, k, side, uvm) => {
+      const g = matOf(k, side); let o = out.get(g);
+      if (!o) out.set(g, o = { pos: [], nor: [], uv: [], idx: [], back: side === 2 });
+      const base = o.pos.length / 3, w = mats[k]?.size || [1, 1], turn = (side === 2) !== flip, sg = side === 2 ? -1 : 1;
+      s.ids.forEach((v, q) => {
+        const [x, y, z] = d.V[v], [a, c, e] = nn[q];
+        const X = x*M[0]+y*M[4]+z*M[8]+M[12], Y = x*M[1]+y*M[5]+z*M[9]+M[13], Z = x*M[2]+y*M[6]+z*M[10]+M[14];
+        o.pos.push(X*K, Z*K, -Y*K);
+        const r = flip ? -sg : sg, nx = (a*cof[0]+c*cof[3]+e*cof[6])*r, ny = (a*cof[1]+c*cof[4]+e*cof[7])*r, nz = (a*cof[2]+c*cof[5]+e*cof[8])*r, l = Math.hypot(nx, ny, nz) || 1;
+        o.nor.push(nx/l, nz/l, -ny/l);
+        let u = s.all[q].x, t = s.all[q].y;
+        if (uvm){ const h = u*uvm[2] + t*uvm[5] + uvm[8] || 1; [u, t] = [(u*uvm[0] + t*uvm[3] + uvm[6]) / h, (u*uvm[1] + t*uvm[4] + uvm[7]) / h]; }
+        o.uv.push(u / w[0], -t / w[1]);
+      });
+      for (const t of s.tri) turn ? o.idx.push(base+t[0], base+t[2], base+t[1]) : o.idx.push(base+t[0], base+t[1], base+t[2]);
+    };
+    S.forEach((s, q) => {
+      const a = mats[s.f.mat] ? s.f.mat : mat, c = mats[s.f.back] ? s.f.back : mat;
+      if (a === c && mats[a]) put(s, N[q], a, 0, s.f.uv);
+      else { put(s, N[q], a, 1, s.f.uv); put(s, N[q], c, 2, s.f.uvBack); }
+    });
+    for (const [g, o] of [...out].sort((a, b) => a[1].back - b[1].back)){
+      if (!o.idx.length) continue;
+      const geomName = 'osk_' + glbPrimitives.length;
+      meshIndex[geomName] = info;
+      glbPrimitives.push({ geomName, materialIndex: g, unpaintedBack: o.back, positions: new Float32Array(o.pos), normals: new Float32Array(o.nor), uvs: new Float32Array(o.uv), indices: new Uint32Array(o.idx) });
+    }
+  };
+  const mm = v => Math.round(v * 2540) / 100;
+  const walk = (d, M, mat, node, path, deep) => {
+    if (deep > 60) throw new Error('group lồng nhau quá sâu');
+    emit(d, M, mat, { name: node.name, definitionName: node.definitionName, layer: node.layer, positionMm: node.positionMm, path, attributeDictionaries: node.attributeDictionaries });
+    node.children = d.instances.filter(x => !x.hidden).map(x => {
+      const c = defs[x.refIdx], M2 = mul(x.matrix, M);
+      if (!c) throw new Error('thiếu group ' + x.refIdx);
+      const kid = { name: x.name || c.name, nameIsGenerated: !x.name, definitionName: c.name, layer: layerName(x.layer) || node.layer, positionMm: [mm(M2[12]), mm(M2[13]), mm(M2[14])], attributeDictionaries: x.attributeDictionaries };
+      walk(c, M2, mats[x.mat] ? x.mat : mat, kid, path + ' / ' + kid.name.replaceAll(' / ', '/'), deep + 1);
+      return kid;
+    });
+  };
+  const top = { name: 'ROOT', definitionName: 'ROOT_MODEL', layer: 'Layer0', positionMm: [0, 0, 0], attributeDictionaries: {} };
+  walk(root, I4, NONE, top, 'ROOT', 0);
+  const layerHidden = {}; layers.forEach(l => layerHidden[l.name] = l.hidden);
+  return { parsed: { osk: kind, root, definitions: defs, materials: mats }, sc: { sceneHierarchy: top, meshIndex, glbPrimitives, gltfMaterials: gltf, textures, layerHidden } };
+}
+
 /* ---------- load ---------- */
 async function openFile(file){
   $('err').textContent = '';
   try{
-    const lib = await loadLib();
+    const buf = new Uint8Array(await file.arrayBuffer()), osk = isOsk(buf);
+    const lib = osk ? null : await loadLib();
     setStatus(`Đang đọc ${file.name}…`);
     await new Promise(r => setTimeout(r, 20));
-    const buf = new Uint8Array(await file.arrayBuffer());
     const t0 = performance.now();
-    let parsed = null;
-    try { parsed = lib.parseSkp(buf); } catch(e) { /* buildScene will report */ }
-    const sc = lib.buildScene(buf);
+    let parsed = null, sc;
+    if (osk) ({ parsed, sc } = await readOsk(buf));
+    else {
+      try { parsed = lib.parseSkp(buf); } catch(e) { /* buildScene will report */ }
+      sc = lib.buildScene(buf);
+    }
     const t1 = performance.now();
     disposeModel();
 
-    const textures = makeTextures(sc.textures);
+    const textures = makeTextures(sc.textures, !osk);
     const mats = makeMaterials(sc.gltfMaterials || [], textures);
     const byKey = new Map();
     let tris = 0;
@@ -443,7 +674,7 @@ async function openFile(file){
       const mesh = new THREE.Mesh(g, mat);
       mesh.userData.obj = obj; mesh.userData.mat = mat;
       obj.group.add(mesh); obj.meshes.push(mesh);
-      if (!obj.color && mat.color) obj.color = '#' + mat.color.getHexString(THREE.SRGBColorSpace);
+      if (!obj.color && mat.color) obj.color = mat.userData.sw || '#' + mat.color.getHexString(THREE.SRGBColorSpace);
       if (!pr.unpaintedBack){
         const eg = new THREE.EdgesGeometry(g, 20);
         const ls = new THREE.LineSegments(eg, edgeMat);
@@ -563,7 +794,7 @@ function tip(t, ms = 6000){
 }
 function findNo(text){
   const t = String(text).trim(), no = /^#?\s*0*(\d{1,9})$/.test(t) ? +RegExp.$1 : 0;
-  if (!objects.length){ tip('Mở tệp .skp của công trình trước, rồi mới tìm số tem.'); return false; }
+  if (!objects.length){ tip('Mở tệp .skp hoặc .osk3d của công trình trước, rồi mới tìm số tem.'); return false; }
   if (!no){ tip(t ? `“${t.slice(0, 40)}” không phải số tem ANT.` : 'Gõ số tem cần tìm.'); return false; }
   $('temNo').value = no;
   const list = boards.filter(b => b.no === no);
@@ -838,7 +1069,7 @@ function gotQr(t){
   stopScan(); navigator.vibrate?.(60); findNo(t); return true;
 }
 async function startScan(){
-  if (!objects.length) return tip('Mở tệp .skp của công trình trước, rồi mới quét tem.');
+  if (!objects.length) return tip('Mở tệp .skp hoặc .osk3d của công trình trước, rồi mới quét tem.');
   const run = ++camRun, msg = $('scanMsg'), vid = $('scanVid');
   $('scan').style.display = 'flex'; msg.textContent = 'Đang mở camera…';
   try { await loadQr(); } catch(e){ msg.textContent = 'Không tải được bộ đọc QR, cần có mạng.'; return; }
@@ -914,11 +1145,12 @@ function renderMeta(){
   const vm = ver.match(/\{?(\d+)\./);
   const year = vm ? (+vm[1] >= 13 ? 2000 + +vm[1] : vm[1]) : '?';
   const s = new THREE.Vector3(); bbox.getSize(s);
-  $('metaShort').textContent = `${file.name} · SU ${year}`;
+  const app = parsed?.osk ? `ModraUp <span class="hint">(kiểu ${parsed.osk})</span>` : `SketchUp ${year} <span class="hint">${ver}</span>`;
+  $('metaShort').textContent = `${file.name} · ${parsed?.osk ? 'ModraUp' : 'SU ' + year}`;
   $('meta').innerHTML = `
     <b>File</b><span>${file.name}</span>
     <b>Dung lượng</b><span>${(file.size/1024).toFixed(1)} KB</span>
-    <b>Phiên bản</b><span>SketchUp ${year} <span class="hint">${ver}</span></span>
+    <b>Phiên bản</b><span>${app}</span>
     <b>Kích thước</b><span>${fmtLen(s.x)} × ${fmtLen(s.y)} × ${fmtLen(s.z)}</span>
     <b>Đối tượng</b><span>${objects.length}</span>
     <b>Vật liệu</b><span>${parsed?.materials?.length ?? (sc.gltfMaterials||[]).length}</span>
@@ -1233,7 +1465,7 @@ renderer.domElement.addEventListener('pointermove', e => {
 });
 
 /* ---------- UI wiring ---------- */
-if (matchMedia('(pointer:coarse)').matches) $('file').removeAttribute('accept'); // điện thoại không nhận ra đuôi .skp
+if (matchMedia('(pointer:coarse)').matches) $('file').removeAttribute('accept'); // điện thoại không nhận ra đuôi .skp, .osk3d
 $('temNo').onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); findNo(e.target.value); if (matchMedia('(pointer:coarse)').matches) e.target.blur(); else e.target.select(); } };
 $('temNo').onfocus = e => e.target.select();
 $('bFind').onclick = () => findNo($('temNo').value);
@@ -1242,6 +1474,8 @@ $('scanClose').onclick = stopScan;
 $('scanImg').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) scanImage(f); };
 $('bList').onclick = () => document.querySelector('aside').classList.toggle('open');
 document.addEventListener('visibilitychange', () => { if (document.hidden && camStream) stopScan(); });
+$('dropBox').onclick = () => $('file').click();
+$('dropBox').onkeydown = e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('file').click(); } };
 $('file').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; };
 const main = $('main');
 ['dragenter','dragover'].forEach(t => main.addEventListener(t, e => { e.preventDefault(); main.classList.add('drag'); }));
@@ -1260,7 +1494,7 @@ $('bTheme').onclick =() => { document.body.classList.toggle('dark'); scene.backg
 $('bPng').onclick = () => {
   renderer.render(scene, camera);
   const a = document.createElement('a');
-  a.download = (lastMeta?.file.name.replace(/\.skp$/i,'') || 'skp') + '.png';
+  a.download = (lastMeta?.file.name.replace(/\.(skp|osk3d)$/i,'') || 'skp') + '.png';
   a.href = renderer.domElement.toDataURL('image/png'); a.click();
 };
 addEventListener('keydown', e => {
@@ -1304,7 +1538,7 @@ function frame(now = 0){
   }
 }
 resize(); frame();
-loadLib().then(() => setStatus('Sẵn sàng – kéo thả file .skp vào')).catch(e => { setStatus('Không tải được thư viện OpenSKP (cần Internet)'); $('err').textContent = String(e); });
+loadLib().then(() => setStatus('Sẵn sàng – kéo thả file .skp hoặc .osk3d vào')).catch(e => { setStatus('Không tải được thư viện OpenSKP (cần Internet)'); $('err').textContent = String(e); });
 
 // debug / test hook: open from URL ?file=...
 const qf = new URLSearchParams(location.search).get('file');
