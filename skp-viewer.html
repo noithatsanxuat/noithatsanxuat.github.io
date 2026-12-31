@@ -602,7 +602,9 @@ function stopScan(){
   $('scanVid').srcObject = null; $('scan').style.display = 'none';
 }
 function gotQr(t){
-  if (!/^\s*\d{1,9}\s*$/.test(t)){ $('scanMsg').textContent = 'Mã này không phải tem ANT, thử mã khác.'; return false; }
+  t = t.trim();
+  if (/^\d{11}$/.test(t)) t = String(+t.slice(6)); // tem mới: 6 số mã công trình + 5 số tem
+  if (!/^\d{1,9}$/.test(t)){ $('scanMsg').textContent = 'Mã này không phải tem ANT, thử mã khác.'; return false; }
   stopScan(); navigator.vibrate?.(60); findNo(t); return true;
 }
 async function startScan(){
